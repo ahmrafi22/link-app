@@ -7,6 +7,7 @@ import {
   Alert,
   AppState,
   Image,
+  InteractionManager,
   KeyboardAvoidingView,
   Linking,
   Platform,
@@ -28,10 +29,10 @@ const TOAST_EXIT = FadeOutDown.duration(240).easing(Easing.bezier(0.23, 1, 0.32,
 
 import { createCardStyles, MasonryGrid, PressableScale } from "@/components/cards";
 import { getApiConfig } from "@/lib/api";
-import { DEMO_URLS, enrichLinks, selectEnrichTargets } from "@/lib/extract";
+import { pauseBackgroundWork, requestBackgroundWork } from "@/lib/background";
+import { DEMO_URLS } from "@/lib/extract";
 import { folderLabel, foldersFromItems, type Folder, type FolderMode } from "@/lib/folders";
-import { drainInbox, inboxEntryToShareInput } from "@/lib/inbox";
-import { noteItemDeleted, syncVault } from "@/lib/sync";
+import { noteItemDeleted } from "@/lib/sync";
 import { itemDisplayTitle, useVault, type VaultItem } from "@/lib/store";
 import { platformTile, useTheme, type ThemeColors } from "@/lib/theme";
 
@@ -75,7 +76,6 @@ export default function InboxScreen() {
   const deferredSearch = useDeferredValue(search);
   const [draft, setDraft] = useState("");
   const [notice, setNotice] = useState<{ id: number; text: string } | null>(null);
-  const [fetchingCount, setFetchingCount] = useState(0);
   const [syncOn, setSyncOn] = useState(false);
   const [folderMode, setFolderMode] = useState<FolderMode>("platform");
 
@@ -91,96 +91,57 @@ export default function InboxScreen() {
     return () => clearTimeout(t);
   }, [notice]);
 
-  // Drain the share inbox written by the native silent share target. Shares
-  // land in a file while we're backgrounded; import them whenever the app
-  // comes to the foreground. Gated on `loaded` so we never merge into an
-  // empty list before AsyncStorage has restored the vault.
-  const enrichingRef = useRef(false);
-  const runEnrichment = useCallback(async () => {
-    if (enrichingRef.current) return;
-    const targets = selectEnrichTargets(itemsRef.current);
-    if (targets.length === 0) return;
-    enrichingRef.current = true;
-    setFetchingCount(targets.length);
-    try {
-      // apply each result the moment it lands — cards fill in progressively
-      let enriched = 0;
-      await enrichLinks(targets, (update) => {
-        if (update.patch.enrichmentLevel) enriched += 1;
-        updateMany([update]);
-        setFetchingCount((n) => Math.max(0, n - 1));
-      });
-      if (enriched === 0) {
-        flash("Page fetch failed on this network — hold “Vault” for Diagnostics");
-      }
-    } finally {
-      enrichingRef.current = false;
-      setFetchingCount(0);
-    }
-  }, [itemsRef, updateMany, flash]);
+  // Stable handlers for the quiet background runner (ref so the cycle always
+  // sees the latest vault without re-subscribing AppState every render).
+  const handlersRef = useRef({
+    getItems: () => itemsRef.current,
+    add,
+    applyAll,
+    updateMany,
+  });
+  handlersRef.current = { getItems: () => itemsRef.current, add, applyAll, updateMany };
 
-  // Background sync round (Phase ②): upload the outbox, pull server items,
-  // replay deletes. Silent when nothing changed or no server is configured.
-  const syncingRef = useRef(false);
-  const runSync = useCallback(async () => {
-    if (syncingRef.current) return;
-    syncingRef.current = true;
-    try {
-      const res = await syncVault(itemsRef.current);
-      if ("skipped" in res) return;
-      applyAll(res.next);
-      const parts: string[] = [];
-      if (res.uploaded > 0) parts.push(`↑${res.uploaded} synced`);
-      if (res.pulled > 0) parts.push(`↓${res.pulled} from server`);
-      if (res.failed > 0) parts.push(`${res.failed} failed`);
-      if (parts.length > 0) flash(parts.join(" · "));
-    } finally {
-      syncingRef.current = false;
-    }
-  }, [itemsRef, applyAll, flash]);
+  const runQuietWork = useCallback((reason: "wake" | "user") => {
+    return requestBackgroundWork(reason, {
+      getItems: () => handlersRef.current.getItems(),
+      add: (input) => handlersRef.current.add(input),
+      applyAll: (next) => handlersRef.current.applyAll(next),
+      updateMany: (patches) => handlersRef.current.updateMany(patches),
+    });
+  }, []);
 
-  // Refresh from storage + config whenever the screen regains focus
-  // (Settings may have saved a server or run a sync).
+  // Refresh config when returning from Settings; defer vault reload so it
+  // doesn't fight first-paint / in-flight background patches.
   useFocusEffect(
     useCallback(() => {
       let cancelled = false;
-      void reload();
       void getApiConfig().then((cfg) => {
         if (!cancelled) setSyncOn(Boolean(cfg));
       });
+      const task = InteractionManager.runAfterInteractions(() => {
+        if (!cancelled) void reload();
+      });
       return () => {
         cancelled = true;
+        task.cancel?.();
       };
     }, [reload])
   );
 
+  // Quiet wake: drain share inbox → light sync → enrich pending only.
+  // Cooldown + cancel-on-background live in lib/background.ts.
   useEffect(() => {
     if (!loaded) return;
-    const drain = async () => {
-      const entries = await drainInbox();
-      if (entries.length > 0) {
-        let saved = 0;
-        let duplicates = 0;
-        for (const entry of entries) {
-          const result = add(inboxEntryToShareInput(entry));
-          if (!result) continue;
-          if (result.duplicate) duplicates += 1;
-          else saved += 1;
-        }
-        const parts: string[] = [];
-        if (saved > 0) parts.push(`Saved ${saved} shared item${saved === 1 ? "" : "s"}`);
-        if (duplicates > 0) parts.push(`${duplicates} already saved`);
-        if (parts.length > 0) flash(parts.join(" · "));
-      }
-      await runSync();
-      void runEnrichment();
-    };
-    void drain();
+    void runQuietWork("wake");
     const sub = AppState.addEventListener("change", (state) => {
-      if (state === "active") void drain();
+      if (state === "active") void runQuietWork("wake");
+      else pauseBackgroundWork();
     });
-    return () => sub.remove();
-  }, [loaded, add, flash, runSync, runEnrichment]);
+    return () => {
+      pauseBackgroundWork();
+      sub.remove();
+    };
+  }, [loaded, runQuietWork]);
 
   // one folder per platform — or per category, per the mode toggle
   const folders = useMemo(
@@ -258,14 +219,15 @@ export default function InboxScreen() {
     }
     setDraft("");
     flash(result.duplicate ? "Already in your vault" : "Saved to your vault");
-    void runEnrichment();
-  }, [add, draft, flash, runEnrichment]);
+    // quiet user cycle — fills the new card without subtitle spam
+    void runQuietWork("user");
+  }, [add, draft, flash, runQuietWork]);
 
   const addDemoLinks = useCallback(() => {
     for (const url of DEMO_URLS) add({ text: url });
-    flash("Added 3 demo links — fetching their pages…");
-    void runEnrichment();
-  }, [add, flash, runEnrichment]);
+    flash("Added 3 demo links");
+    void runQuietWork("user");
+  }, [add, flash, runQuietWork]);
 
   const linkCount = items.filter((i) => i.kind === "link").length;
   const unsyncedCount = items.filter((i) => !i.serverId).length;
@@ -289,8 +251,6 @@ export default function InboxScreen() {
             <Text style={styles.subtitle}>
               {loaded
                 ? `${items.length} saved${linkCount !== items.length ? ` · ${linkCount} links` : ""}${
-                    fetchingCount > 0 ? ` · fetching ${fetchingCount}…` : ""
-                  }${
                     syncOn && unsyncedCount > 0 ? ` · ${unsyncedCount} to sync` : ""
                   } · v${Constants.expoConfig?.version ?? "?"}`
                 : "Loading…"}

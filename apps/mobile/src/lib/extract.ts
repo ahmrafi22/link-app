@@ -51,8 +51,8 @@ import { detectPlatform, normalizeUrl, type VaultItem } from "./store";
  *     retries for a day after each install.
  *   - thumbnailUrl is upgraded to https before caching: Android release
  *     builds silently refuse cleartext images.
- *   - enrichLinks() applies each result the moment it lands (the grid fills
- *     in progressively) and one failing link never aborts the queue.
+ *   - enrichLinks() callbacks per result; the background runner batches
+ *     store writes. One failing link never aborts the queue.
  *
  * Ethics (plan rule): no anti-bot evasion, no login-walled content, no
  * cookies/credentials. The preview-UA pathway only reads what the platforms
@@ -353,21 +353,38 @@ async function ogVia(url: string, ua: string): Promise<ExtractResult | null> {
 
 type CacheEntry = { at: number; result: ExtractResult };
 
-async function readCache(): Promise<Record<string, CacheEntry>> {
-  try {
-    const raw = await AsyncStorage.getItem(CACHE_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
+/** In-memory mirror — avoids AsyncStorage JSON parse/stringify per URL. */
+let memCache: Record<string, CacheEntry> | null = null;
+let memCacheLoad: Promise<Record<string, CacheEntry>> | null = null;
+let cacheWriteTimer: ReturnType<typeof setTimeout> | null = null;
+let cacheDirty = false;
+
+async function loadCache(): Promise<Record<string, CacheEntry>> {
+  if (memCache) return memCache;
+  if (!memCacheLoad) {
+    memCacheLoad = (async () => {
+      try {
+        const raw = await AsyncStorage.getItem(CACHE_KEY);
+        memCache = raw ? (JSON.parse(raw) as Record<string, CacheEntry>) : {};
+      } catch {
+        memCache = {};
+      }
+      return memCache;
+    })();
   }
+  return memCacheLoad;
 }
 
-async function writeCache(cache: Record<string, CacheEntry>): Promise<void> {
-  try {
-    await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(cache));
-  } catch {
-    // cache is best-effort
-  }
+function scheduleCachePersist(): void {
+  cacheDirty = true;
+  if (cacheWriteTimer) return;
+  cacheWriteTimer = setTimeout(() => {
+    cacheWriteTimer = null;
+    if (!cacheDirty || !memCache) return;
+    cacheDirty = false;
+    const snapshot = JSON.stringify(memCache);
+    void AsyncStorage.setItem(CACHE_KEY, snapshot).catch(() => {});
+  }, 500);
 }
 
 function isFresh(entry: CacheEntry): boolean {
@@ -377,6 +394,13 @@ function isFresh(entry: CacheEntry): boolean {
 
 /** Drop the whole extraction cache (diagnostics escape hatch). */
 export async function clearExtractCache(): Promise<void> {
+  memCache = {};
+  memCacheLoad = Promise.resolve(memCache);
+  cacheDirty = false;
+  if (cacheWriteTimer) {
+    clearTimeout(cacheWriteTimer);
+    cacheWriteTimer = null;
+  }
   try {
     await AsyncStorage.removeItem(CACHE_KEY);
   } catch {
@@ -390,15 +414,33 @@ export async function clearExtractCache(): Promise<void> {
 export type FetchLogEntry = { at: number; url: string; status: string; ms: number };
 const LOG_KEY = "linkvault.extractlog.v1";
 
-async function appendLog(entry: FetchLogEntry): Promise<void> {
-  try {
-    const raw = await AsyncStorage.getItem(LOG_KEY);
-    const list: FetchLogEntry[] = raw ? JSON.parse(raw) : [];
-    list.unshift(entry);
-    await AsyncStorage.setItem(LOG_KEY, JSON.stringify(list.slice(0, 30)));
-  } catch {
-    // best-effort
-  }
+/** Quiet background runs skip the diagnostics log to avoid AsyncStorage churn. */
+let logQuiet = false;
+const logBuffer: FetchLogEntry[] = [];
+let logFlushTimer: ReturnType<typeof setTimeout> | null = null;
+
+function appendLog(entry: FetchLogEntry): void {
+  if (logQuiet) return;
+  logBuffer.unshift(entry);
+  if (logBuffer.length > 40) logBuffer.length = 40;
+  if (logFlushTimer) return;
+  logFlushTimer = setTimeout(() => {
+    logFlushTimer = null;
+    const batch = logBuffer.splice(0, logBuffer.length);
+    if (batch.length === 0) return;
+    void (async () => {
+      try {
+        const raw = await AsyncStorage.getItem(LOG_KEY);
+        const list: FetchLogEntry[] = raw ? JSON.parse(raw) : [];
+        await AsyncStorage.setItem(
+          LOG_KEY,
+          JSON.stringify([...batch, ...list].slice(0, 30))
+        );
+      } catch {
+        // best-effort
+      }
+    })();
+  }, 800);
 }
 
 export async function readFetchLog(): Promise<FetchLogEntry[]> {
@@ -422,14 +464,14 @@ export async function extractForUrl(
   const urlKey = normalizeUrl(url) ?? url;
 
   if (!opts.force) {
-    const cache = await readCache();
+    const cache = await loadCache();
     const hit = cache[urlKey];
     if (hit && isFresh(hit)) return { status: "done", result: hit.result };
   }
 
   const t0 = Date.now();
   const outcome = await runExtract(url);
-  await appendLog({
+  appendLog({
     at: Date.now(),
     url: url.slice(0, 100),
     status: outcome.status === "done" ? `done:${outcome.result.level}` : outcome.status,
@@ -437,9 +479,9 @@ export async function extractForUrl(
   });
 
   if (outcome.status === "done") {
-    const cache = await readCache();
+    const cache = await loadCache();
     cache[urlKey] = { at: Date.now(), result: outcome.result };
-    await writeCache(cache);
+    scheduleCachePersist();
   }
   return outcome;
 }
@@ -517,32 +559,79 @@ export const DEMO_URLS = [
   "https://blog.google/technology/ai/google-gemini-ai/",
 ];
 
-/** Links that should be (re-)extracted right now. */
-export function selectEnrichTargets(items: VaultItem[]): VaultItem[] {
+/**
+ * Links that should be (re-)extracted.
+ * - `pending` (default for background): never enriched — fills gaps only.
+ * - `stale`: url_only past 1d / full past 7d — maintenance; not auto on wake.
+ * - `all`: pending + stale (diagnostics / explicit refresh).
+ */
+export type EnrichSelectMode = "pending" | "stale" | "all";
+
+export function selectEnrichTargets(
+  items: VaultItem[],
+  opts: { mode?: EnrichSelectMode; limit?: number } = {}
+): VaultItem[] {
+  const mode = opts.mode ?? "all";
+  const limit = opts.limit ?? Number.POSITIVE_INFINITY;
   const now = Date.now();
-  return items.filter((item) => {
+
+  const matched = items.filter((item) => {
     if (item.kind !== "link" || !item.url) return false;
     if ((item.enrichAttempts ?? 0) >= MAX_ATTEMPTS) return false;
-    if (!item.enrichmentLevel || !item.enrichedAt) return true;
-    const age = now - new Date(item.enrichedAt).getTime();
+
+    const neverDone = !item.enrichmentLevel || !item.enrichedAt;
+    if (neverDone) return mode === "pending" || mode === "all";
+    if (mode === "pending") return false;
+
+    const age = now - new Date(item.enrichedAt!).getTime();
     if (Number.isNaN(age)) return true;
-    return item.enrichmentLevel === "url_only"
-      ? age >= NEGATIVE_FRESH_MS
-      : age >= FRESH_MS;
+    const stale =
+      item.enrichmentLevel === "url_only"
+        ? age >= NEGATIVE_FRESH_MS
+        : age >= FRESH_MS;
+    return stale;
   });
+
+  // newest first so what the user just shared fills in before old gaps
+  matched.sort(
+    (a, b) =>
+      new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+  return Number.isFinite(limit) ? matched.slice(0, limit) : matched;
 }
 
-/** Run extraction over a list of targets, 3 at a time. Calls back per result so the UI updates progressively. */
+export type EnrichOptions = {
+  /** Parallel workers. Background uses 1; user save may use 2. */
+  concurrency?: number;
+  /** Stop before picking the next URL (app backgrounded / superseded). */
+  isCancelled?: () => boolean;
+  /** Skip diagnostics fetch-log writes (background path). */
+  quiet?: boolean;
+};
+
+/**
+ * Run extraction over targets. Calls back per result; callers should batch
+ * store writes. Honors cancel between items so a backgrounded app stops.
+ */
 export async function enrichLinks(
   targets: VaultItem[],
-  onResult: (update: { id: string; patch: Partial<VaultItem> }) => void
+  onResult: (update: { id: string; patch: Partial<VaultItem> }) => void,
+  opts: EnrichOptions = {}
 ): Promise<void> {
+  const concurrency = Math.max(1, Math.min(opts.concurrency ?? 2, 3));
   const queue = [...targets];
+  const prevQuiet = logQuiet;
+  if (opts.quiet) logQuiet = true;
 
   async function worker() {
     while (queue.length > 0) {
+      if (opts.isCancelled?.()) {
+        queue.length = 0;
+        return;
+      }
       const item = queue.shift()!;
       const outcome = await extractForUrl(item.url!);
+      if (opts.isCancelled?.()) return;
       if (outcome.status === "done") {
         onResult({
           id: item.id,
@@ -567,5 +656,11 @@ export async function enrichLinks(
     }
   }
 
-  await Promise.all(Array.from({ length: Math.min(3, queue.length) }, worker));
+  try {
+    await Promise.all(
+      Array.from({ length: Math.min(concurrency, Math.max(queue.length, 1)) }, worker)
+    );
+  } finally {
+    logQuiet = prevQuiet;
+  }
 }

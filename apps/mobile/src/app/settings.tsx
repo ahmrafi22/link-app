@@ -86,7 +86,7 @@ export default function SettingsScreen() {
   const onSyncNow = useCallback(async () => {
     setBusy(true);
     try {
-      const res = await syncVault(await loadItems());
+      const res = await syncVault(await loadItems(), { forcePull: true });
       if ("skipped" in res && res.skipped) {
         flashResult("No server configured yet");
         return;

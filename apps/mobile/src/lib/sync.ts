@@ -27,8 +27,16 @@ import { sortItems, type VaultItem } from "./store";
 
 const TOMBSTONE_KEY = "linkvault.tombstones.v1";
 const PENDING_DELETE_KEY = "linkvault.pendingdeletes.v1";
+const LAST_PULL_KEY = "linkvault.lastpull.v1";
+/** Background wakes skip GET /captures unless this old (or forcePull). */
+const PULL_COOLDOWN_MS = 3 * 60_000;
 
 type Tombstone = { serverId: string; at: string };
+
+export type SyncOptions = {
+  /** Settings "Sync now" / user action — always pull. */
+  forcePull?: boolean;
+};
 
 async function readJsonList<T>(key: string): Promise<T[]> {
   try {
@@ -176,11 +184,16 @@ export type SyncResult =
   | { next: VaultItem[]; uploaded: number; pulled: number; deleted: number; failed: number };
 
 /**
- * Full sync round. Pure with respect to the list: takes the current items,
- * returns the next list — the caller decides how to commit it (useVault
- * passes itemsRef.current and applyAll; Settings saves via saveItems).
+ * Sync round. Pure with respect to the list: takes the current items,
+ * returns the next list — the caller commits (useVault applyAll / Settings).
+ *
+ * Background path uses pull cooldown so AppState wakes don't download the
+ * feed every time; uploads + pending deletes still run.
  */
-export async function syncVault(current: VaultItem[]): Promise<SyncResult> {
+export async function syncVault(
+  current: VaultItem[],
+  opts: SyncOptions = {}
+): Promise<SyncResult> {
   const config = await getApiConfig();
   if (!config) return { skipped: true, reason: "no-config" };
 
@@ -188,17 +201,26 @@ export async function syncVault(current: VaultItem[]): Promise<SyncResult> {
   let deleted = 0;
   const pending = await readJsonList<string>(PENDING_DELETE_KEY);
   const stillPending: string[] = [];
+  const newTombs: Tombstone[] = [];
   for (const serverId of pending) {
     if (await deleteCapture(config, serverId)) {
-      const tombs = await readJsonList<Tombstone>(TOMBSTONE_KEY);
-      tombs.push({ serverId, at: new Date().toISOString() });
-      await writeJsonList(TOMBSTONE_KEY, tombs);
+      newTombs.push({ serverId, at: new Date().toISOString() });
       deleted += 1;
     } else {
       stillPending.push(serverId);
     }
   }
   if (pending.length > 0) await writeJsonList(PENDING_DELETE_KEY, stillPending);
+  if (newTombs.length > 0) {
+    const tombs = await readJsonList<Tombstone>(TOMBSTONE_KEY);
+    tombs.push(...newTombs);
+    // keep tombstone list bounded — 90 days / 500 entries
+    const cutoff = Date.now() - 90 * 86400_000;
+    const pruned = tombs
+      .filter((t) => Date.parse(t.at) >= cutoff)
+      .slice(-500);
+    await writeJsonList(TOMBSTONE_KEY, pruned);
+  }
 
   const now = new Date().toISOString();
   const uploadPatches = new Map<string, { serverId: string; syncedAt: string }>();
@@ -220,10 +242,36 @@ export async function syncVault(current: VaultItem[]): Promise<SyncResult> {
     return p ? { ...item, serverId: p.serverId, syncedAt: p.syncedAt } : item;
   });
 
-  // 3) pull and merge
+  // 3) pull — skipped on background wakes inside the cooldown window
+  let shouldPull = Boolean(opts.forcePull);
+  if (!shouldPull) {
+    try {
+      const raw = await AsyncStorage.getItem(LAST_PULL_KEY);
+      const last = raw ? Number(raw) : 0;
+      shouldPull = !last || Date.now() - last >= PULL_COOLDOWN_MS;
+    } catch {
+      shouldPull = true;
+    }
+  }
+
+  if (!shouldPull) {
+    return {
+      next: working,
+      uploaded: uploadPatches.size,
+      pulled: 0,
+      deleted,
+      failed,
+    };
+  }
+
   let pulled = 0;
   const pull = await getCaptures(config, 200);
   if (pull.ok) {
+    try {
+      await AsyncStorage.setItem(LAST_PULL_KEY, String(Date.now()));
+    } catch {
+      // best-effort
+    }
     const tombs = await readJsonList<Tombstone>(TOMBSTONE_KEY);
     const gone = new Set<string>([...tombs.map((t) => t.serverId), ...stillPending]);
     const byServer = new Map<string, VaultItem>();
@@ -232,15 +280,14 @@ export async function syncVault(current: VaultItem[]): Promise<SyncResult> {
       if (item.serverId) byServer.set(item.serverId, item);
       if (item.urlKey) byUrl.set(item.urlKey, item);
     }
-    const matchedIds = new Set<string>();
+    const mergedByLocalId = new Map<string, VaultItem>();
     const imported: VaultItem[] = [];
     for (const a of pull.items) {
       if (gone.has(a.id)) continue;
       const existing = byServer.get(a.id) ?? (a.url ? byUrl.get(a.url) : undefined);
       if (existing) {
-        matchedIds.add(existing.id);
         const merged = mergeServerIntoLocal(existing, a);
-        // replace in byServer/byUrl so later rows can't double-match
+        mergedByLocalId.set(existing.id, merged);
         byServer.set(a.id, merged);
         if (merged.urlKey) byUrl.set(merged.urlKey, merged);
       } else {
@@ -248,8 +295,14 @@ export async function syncVault(current: VaultItem[]): Promise<SyncResult> {
         pulled += 1;
       }
     }
-    const kept = working.filter((item) => !matchedIds.has(item.id));
-    return { next: sortItems([...kept, ...imported]), uploaded: uploadPatches.size, pulled, deleted, failed };
+    const next = working.map((item) => mergedByLocalId.get(item.id) ?? item);
+    return {
+      next: sortItems([...next, ...imported]),
+      uploaded: uploadPatches.size,
+      pulled,
+      deleted,
+      failed,
+    };
   }
 
   // pull failed — uploads (if any) still landed; keep them
