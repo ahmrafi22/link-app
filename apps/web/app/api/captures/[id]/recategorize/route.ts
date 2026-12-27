@@ -1,4 +1,5 @@
 import { checkAuth, unauthorized } from "@/lib/auth";
+import { mainItemId } from "@/lib/copies";
 import { supabaseConfigured } from "@/lib/env";
 import { sb, sbErrorMessage, sbRows } from "@/lib/supabase";
 
@@ -9,8 +10,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /**
  * POST /api/captures/:id/recategorize — one-tap manual correction.
  * Body: {category_id: "<uuid>" | null}  (null = clear to uncategorized)
- * Sets category_source=manual (the AI never overrides it) and records a
- * feedback_event that steers future AI categorization.
+ * Sets category_source=manual either way (the AI never overrides it, and "no
+ * category" is a choice too) and records a feedback_event that steers future AI
+ * categorization.
  */
 export async function POST(
   req: Request,
@@ -20,8 +22,8 @@ export async function POST(
   if (!supabaseConfigured()) {
     return Response.json({ error: "supabase_not_configured" }, { status: 503 });
   }
-  const { id } = await params;
-  if (!UUID.test(id)) return Response.json({ error: "invalid_id" }, { status: 400 });
+  const { id: asked } = await params;
+  if (!UUID.test(asked)) return Response.json({ error: "invalid_id" }, { status: 400 });
 
   let body: Record<string, unknown>;
   try {
@@ -45,6 +47,9 @@ export async function POST(
     categoryName = cats[0].name;
   }
 
+  const id = await mainItemId(asked);
+  if (!id) return Response.json({ error: "db_error" }, { status: 500 });
+
   // what the item was and where it sat, so the correction teaches the AI something
   const before = await sbRows<{ title: string | null; categories: { name: string } | null }>(
     await sb(`items?id=eq.${id}&select=title,categories(name)&limit=1`)
@@ -56,7 +61,7 @@ export async function POST(
     method: "PATCH",
     body: JSON.stringify({
       category_id: categoryId,
-      category_source: categoryId ? "manual" : "none",
+      category_source: "manual",
       category_confidence: null,
     }),
   });

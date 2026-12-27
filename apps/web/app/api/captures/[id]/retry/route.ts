@@ -1,5 +1,6 @@
 import { checkAuth, unauthorized } from "@/lib/auth";
 import { selectItems } from "@/lib/columns";
+import { mainItemId } from "@/lib/copies";
 import { enrichItem } from "@/lib/enrich";
 import { supabaseConfigured } from "@/lib/env";
 import { runContentPasses } from "@/lib/pipeline";
@@ -20,13 +21,16 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   if (!checkAuth(req)) return unauthorized();
-  const { id } = await params;
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+  const { id: asked } = await params;
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(asked)) {
     return Response.json({ error: "invalid_id" }, { status: 400 });
   }
   if (!supabaseConfigured()) {
     return Response.json({ error: "supabase_not_configured" }, { status: 503 });
   }
+
+  const id = await mainItemId(asked);
+  if (!id) return Response.json({ error: "db_error" }, { status: 500 });
 
   let result: { level: string; status: string } | null;
   try {
@@ -41,7 +45,9 @@ export async function POST(
   // transcript, vision and AI ride along on a manual retry
   await runContentPasses(id, { force: true });
 
-  const res = await selectItems((columns) => sb(`items?id=eq.${id}&select=${columns}&limit=1`));
+  const res = await selectItems((columns) =>
+    sb(`items?id=eq.${id}&select=${columns},categories(id,name,color)&limit=1`)
+  );
   const rows = (await res.json().catch(() => null)) as Array<Record<string, unknown>> | null;
   if (!res.ok || !rows?.length) {
     return Response.json(
