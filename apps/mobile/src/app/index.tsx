@@ -34,6 +34,7 @@ import {
   type CardStyles,
 } from "@/components/cards";
 import { Pocket } from "@/components/pocket";
+import { SearchField } from "@/components/search-field";
 import { ActionSheet, type SheetAction } from "@/components/sheet";
 import { getApiConfig } from "@/lib/api";
 import { pauseBackgroundWork, requestBackgroundWork } from "@/lib/background";
@@ -45,6 +46,7 @@ import {
   saveFolderMode,
   type FolderMode,
 } from "@/lib/folders";
+import { searchItems } from "@/lib/search";
 import { noteItemDeleted } from "@/lib/sync";
 import { itemDisplayTitle, useVault, type VaultItem } from "@/lib/store";
 import { fonts, useTheme, type ThemeColors } from "@/lib/theme";
@@ -90,30 +92,6 @@ function pickLookBack(items: VaultItem[]): VaultItem[] {
     .sort((a, b) => a.r - b.r)
     .slice(0, LOOK_BACK_COUNT)
     .map((x) => x.item);
-}
-
-/** Lowercased search fields per item, cached on the item's own object
- * reference — rebuilt only when the item object is replaced by the store. */
-const haystackCache = new WeakMap<VaultItem, string[]>();
-function searchableFields(item: VaultItem): string[] {
-  let fields = haystackCache.get(item);
-  if (!fields) {
-    fields = [
-      item.title,
-      item.url,
-      item.rawText,
-      item.description,
-      item.siteName,
-      item.platform,
-      item.summary,
-      item.categoryName,
-      ...(item.topics ?? []),
-    ]
-      .filter(Boolean)
-      .map((v) => (v as string).toLowerCase());
-    haystackCache.set(item, fields);
-  }
-  return fields;
 }
 
 export default function InboxScreen() {
@@ -231,15 +209,11 @@ export default function InboxScreen() {
   const latest = useMemo(() => items.slice(0, SHELF_SIZE), [items]);
   const lookBack = useMemo(() => pickLookBack(items), [items]);
 
-  // while searching, the folder grid is replaced by matching items.
-  // Per-item search fields are precomputed (cached per item reference in a
-  // WeakMap) so each keystroke is a plain substring scan — same fields,
-  // same matching semantics as before, without rebuilding strings per press.
-  const searchResults = useMemo(() => {
-    const q = deferredSearch.trim().toLowerCase();
-    if (!q) return null;
-    return items.filter((i) => searchableFields(i).some((v) => v.includes(q)));
-  }, [items, deferredSearch]);
+  // while searching, the folder grid is replaced by matching items
+  const searchResults = useMemo(
+    () => searchItems(items, deferredSearch),
+    [items, deferredSearch]
+  );
 
   const openLink = useCallback(async (url: string) => {
     try {
@@ -367,31 +341,11 @@ export default function InboxScreen() {
         </View>
 
         <View style={styles.searchRow}>
-          <View style={styles.search}>
-            <Ionicons name="search" size={18} color={c.dim} />
-            <TextInput
-              style={styles.searchInput}
-              value={search}
-              onChangeText={setSearch}
-              placeholder={
-                items.length > 1 ? `Search ${items.length} saves` : "Search your saves"
-              }
-              placeholderTextColor={c.dim}
-              autoCapitalize="none"
-              autoCorrect={false}
-              returnKeyType="search"
-            />
-            {search ? (
-              <Pressable
-                onPress={() => setSearch("")}
-                hitSlop={12}
-                accessibilityRole="button"
-                accessibilityLabel="Clear search"
-              >
-                <Ionicons name="close-circle" size={19} color={c.dim} />
-              </Pressable>
-            ) : null}
-          </View>
+          <SearchField
+            value={search}
+            onChange={setSearch}
+            placeholder={items.length > 1 ? `Search ${items.length} saves` : "Search your saves"}
+          />
         </View>
 
         <ScrollView
@@ -662,18 +616,6 @@ function createStyles(c: ThemeColors) {
       paddingTop: 8,
       paddingBottom: 14,
     },
-    search: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 10,
-      height: 48,
-      paddingHorizontal: 15,
-      borderRadius: 24,
-      backgroundColor: c.glassSoft,
-      borderWidth: 1,
-      borderColor: c.glassEdge,
-    },
-    searchInput: { flex: 1, height: 48, paddingVertical: 0, fontSize: 15.5, color: c.text },
     noResults: { color: c.dim, textAlign: "center", marginTop: 24, fontSize: 15 },
     sectionHead: {
       flexDirection: "row",
