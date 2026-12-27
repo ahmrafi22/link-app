@@ -167,15 +167,16 @@ export async function postCapture(
   }
 }
 
-/** GET /api/captures — newest-first pull (single page, limit ≤ 200). */
+/** GET /api/captures — one page of the feed, newest first (limit ≤ 200). */
 export async function getCaptures(
   config: ApiConfig,
-  limit = 200
-): Promise<{ ok: true; items: ApiItem[] } | Fail> {
+  limit = 200,
+  offset = 0
+): Promise<{ ok: true; items: ApiItem[]; nextOffset: number | null } | Fail> {
   try {
     const { res, timedOut } = await apiFetch(
       config,
-      `/api/captures?limit=${Math.min(Math.max(limit, 1), 200)}`,
+      `/api/captures?limit=${Math.min(Math.max(limit, 1), 200)}&offset=${offset}`,
       { method: "GET" },
       15000
     );
@@ -185,7 +186,11 @@ export async function getCaptures(
     if (!res.ok || !body?.ok) {
       return { ok: false, error: body?.error ?? `HTTP ${res.status}` };
     }
-    return { ok: true, items: Array.isArray(body.items) ? body.items : [] };
+    return {
+      ok: true,
+      items: Array.isArray(body.items) ? body.items : [],
+      nextOffset: typeof body.nextOffset === "number" ? body.nextOffset : null,
+    };
   } catch {
     return { ok: false, error: "network error" };
   }

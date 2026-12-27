@@ -5,9 +5,12 @@ import {
   getApiConfig,
   getCaptures,
   postCapture,
+  type ApiConfig,
   type ApiItem,
 } from "./api";
+import { detectPlatform, linkKey } from "./link";
 import { sortItems, type VaultItem } from "./store";
+import { joinTwins } from "./twins";
 
 /**
  * Local-first sync (Phase ②). AsyncStorage stays the working cache; the
@@ -34,8 +37,10 @@ const PULL_COOLDOWN_MS = 3 * 60_000;
 type Tombstone = { serverId: string; at: string };
 
 export type SyncOptions = {
-  /** Settings "Sync now" / user action — always pull. */
+  /** Settings "Sync now" / user action / a new share — always pull. */
   forcePull?: boolean;
+  /** Pull every page, not only the newest saves. */
+  wholeFeed?: boolean;
 };
 
 async function readJsonList<T>(key: string): Promise<T[]> {
@@ -106,10 +111,10 @@ function itemFromApiItem(a: ApiItem): VaultItem {
     syncedAt: now,
     kind: a.kind === "text" ? "text" : "link",
     url: a.url,
-    urlKey: a.url,
+    urlKey: a.url && (linkKey(a.url) ?? a.url),
     title: a.title,
     rawText: a.raw_text,
-    platform: a.platform,
+    platform: detectPlatform(a.url) ?? a.platform,
     description: a.description,
     thumbnailUrl: a.thumbnail_url,
     siteName: null,
@@ -160,8 +165,9 @@ export function mergeServerIntoLocal(local: VaultItem, a: ApiItem): VaultItem {
     description: local.description ?? a.description,
     thumbnailUrl: local.thumbnailUrl ?? a.thumbnail_url,
     platform: local.platform ?? a.platform,
-    categoryId: a.categories?.id ?? local.categoryId,
-    categoryName: a.categories?.name ?? local.categoryName,
+    // null means it has none (any more); only a reply without it says nothing
+    categoryId: a.categories === undefined ? local.categoryId : (a.categories?.id ?? null),
+    categoryName: a.categories === undefined ? local.categoryName : (a.categories?.name ?? null),
     summary: a.summary ?? local.summary,
     topics: Array.isArray(a.topics) && a.topics.length > 0 ? a.topics : local.topics,
     imageContext: a.image_context ?? local.imageContext,
@@ -179,9 +185,36 @@ export function mergeServerIntoLocal(local: VaultItem, a: ApiItem): VaultItem {
   };
 }
 
+const FEED_PAGE = 200;
+
+/** The newest page of the feed, or all of them. `complete` = no page failed. */
+async function pullFeed(
+  config: ApiConfig,
+  whole: boolean
+): Promise<{ items: ApiItem[]; complete: boolean }> {
+  // by id: a save made between two pages shifts the next one by a row
+  const rows = new Map<string, ApiItem>();
+  let offset: number | null = 0;
+  while (offset !== null) {
+    const page = await getCaptures(config, FEED_PAGE, offset);
+    if (!page.ok) return { items: [...rows.values()], complete: false };
+    for (const row of page.items) rows.set(row.id, row);
+    offset = whole && page.nextOffset !== null && page.nextOffset > offset ? page.nextOffset : null;
+  }
+  return { items: [...rows.values()], complete: true };
+}
+
 export type SyncResult =
   | { skipped: true; reason: "no-config" }
-  | { next: VaultItem[]; uploaded: number; pulled: number; deleted: number; failed: number };
+  | {
+      next: VaultItem[];
+      uploaded: number;
+      pulled: number;
+      deleted: number;
+      failed: number;
+      /** The feed was pulled, so whatever the server had is in `next`. */
+      fresh: boolean;
+    };
 
 /**
  * Sync round. Pure with respect to the list: takes the current items,
@@ -264,14 +297,16 @@ export async function syncVault(
       pulled: 0,
       deleted,
       failed,
+      fresh: false,
     };
   }
 
   let pulled = 0;
-  const pull = await getCaptures(config, 200);
-  if (pull.ok) {
+  const pull = await pullFeed(config, Boolean(opts.wholeFeed));
+  if (!pull.complete) failed += 1;
+  if (pull.complete || pull.items.length > 0) {
     try {
-      await AsyncStorage.setItem(LAST_PULL_KEY, String(Date.now()));
+      if (pull.complete) await AsyncStorage.setItem(LAST_PULL_KEY, String(Date.now()));
     } catch {
       // best-effort
     }
@@ -288,7 +323,8 @@ export async function syncVault(
     const imported: VaultItem[] = [];
     for (const a of pull.items) {
       if (gone.has(a.id)) continue;
-      const existing = byServer.get(a.id) ?? (a.url ? byUrl.get(a.url) : undefined);
+      const existing =
+        byServer.get(a.id) ?? (a.url ? byUrl.get(linkKey(a.url) ?? a.url) : undefined);
       if (existing) {
         const merged = mergeServerIntoLocal(existing, a);
         mergedByLocalId.set(existing.id, merged);
@@ -301,14 +337,15 @@ export async function syncVault(
     }
     const next = working.map((item) => mergedByLocalId.get(item.id) ?? item);
     return {
-      next: sortItems([...next, ...imported]),
+      next: sortItems(joinTwins([...next, ...imported])),
       uploaded: uploadPatches.size,
       pulled,
       deleted,
       failed,
+      fresh: pull.complete,
     };
   }
 
-  // pull failed — uploads (if any) still landed; keep them, and count the pull
-  return { next: working, uploaded: uploadPatches.size, pulled: 0, deleted, failed: failed + 1 };
+  // pull failed — uploads (if any) still landed; keep them
+  return { next: working, uploaded: uploadPatches.size, pulled: 0, deleted, failed, fresh: false };
 }
