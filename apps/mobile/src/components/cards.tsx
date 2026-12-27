@@ -14,7 +14,7 @@ import {
 import Animated from "react-native-reanimated";
 
 import { domainOf, itemDisplayTitle, type VaultItem } from "@/lib/store";
-import { fonts, isKnownPlatform, platformTile, STAR, type ThemeColors } from "@/lib/theme";
+import { fonts, isKnownPlatform, platformTile, STAR, useTheme, type ThemeColors } from "@/lib/theme";
 
 /**
  * Press feedback — the recipe: a near-imperceptible 120ms scale to ~3%, the
@@ -203,7 +203,7 @@ export function useImageRatio(url: string | null): number | null {
 
 /**
  * The face of a save. With a picture, the picture; without one, its title set
- * on the platform's color like a book cover — so nothing in the library ever
+ * on a plain cover like a book — so nothing in the library ever
  * looks like a failed thumbnail. Fills whatever box the parent gives it.
  */
 export const Cover = memo(function Cover({
@@ -216,16 +216,14 @@ export const Cover = memo(function Cover({
   size?: "sm" | "print" | "md" | "lg";
   style?: StyleProp<ViewStyle>;
 }) {
+  const c = useTheme();
   const [brokenUrl, setBrokenUrl] = useState<string | null>(null);
   const tile = platformTile(item.platform, item.kind);
   const showImage = !!item.thumbnailUrl && brokenUrl !== item.thumbnailUrl;
   const title = itemDisplayTitle(item);
 
-  // neutral behind a photo: a colored backing shows as a fringe on rounded corners
-  const backing = showImage ? "#80808040" : tile.bg;
-
   return (
-    <View style={[local.cover, { backgroundColor: backing }, style]}>
+    <View style={[local.cover, { backgroundColor: c.cover }, style]}>
       {showImage ? (
         <Image
           source={{ uri: item.thumbnailUrl! }}
@@ -235,7 +233,7 @@ export const Cover = memo(function Cover({
         />
       ) : size === "sm" ? (
         <View style={local.coverMark}>
-          <Ionicons name={tile.icon} size={24} color="#FFFFFF" />
+          <Ionicons name={tile.icon} size={24} color={c.dim} />
         </View>
       ) : (
         <View
@@ -248,11 +246,12 @@ export const Cover = memo(function Cover({
           <Ionicons
             name={tile.icon}
             size={size === "lg" ? 26 : size === "print" ? 15 : 18}
-            color="rgba(255,255,255,0.85)"
+            color={c.accent}
           />
           <Text
             style={[
               local.coverTitle,
+              { color: c.text },
               size === "lg" && (isLongTitle(title) ? local.coverTitleLong : local.coverTitleLg),
               size === "print" && local.coverTitlePrint,
             ]}
@@ -373,7 +372,6 @@ const local = StyleSheet.create({
     fontSize: 16.5,
     lineHeight: 20,
     letterSpacing: -0.2,
-    color: "#FFFFFF",
   },
   coverTitleLg: { fontFamily: fonts.display, fontSize: 32, lineHeight: 36, letterSpacing: -0.6 },
   coverTitleLong: { fontSize: 22, lineHeight: 29, letterSpacing: -0.3 },

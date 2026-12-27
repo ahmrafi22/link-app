@@ -89,24 +89,21 @@ export const fonts = {
 /** Gold used for a starred save, on photos and on plain backgrounds alike. */
 export const STAR = "#F5B83D";
 
-/**
- * Cover color + mark per platform. Every color carries white text at 4.5:1
- * or better, because saves without a picture get their title set on it.
- */
-const PLATFORM_TILE: Record<string, { bg: string; icon: IoniconsIconName; label: string }> = {
-  x: { bg: "#2B2B33", icon: "logo-x", label: "X" },
-  twitter: { bg: "#2B2B33", icon: "logo-x", label: "X" },
-  youtube: { bg: "#BC2F2A", icon: "logo-youtube", label: "YouTube" },
-  instagram: { bg: "#B0306A", icon: "logo-instagram", label: "Instagram" },
-  facebook: { bg: "#2F5FA8", icon: "logo-facebook", label: "Facebook" },
-  reddit: { bg: "#B8451B", icon: "logo-reddit", label: "Reddit" },
-  tiktok: { bg: "#1D6A6A", icon: "logo-tiktok", label: "TikTok" },
-  threads: { bg: "#4A4A55", icon: "logo-threads", label: "Threads" },
-  pinterest: { bg: "#A02C3C", icon: "logo-pinterest", label: "Pinterest" },
-  linkedin: { bg: "#1F5F96", icon: "logo-linkedin", label: "LinkedIn" },
-  github: { bg: "#3A3F58", icon: "logo-github", label: "GitHub" },
-  link: { bg: "#4C44C9", icon: "globe-outline", label: "Website" },
-  note: { bg: "#7C5A17", icon: "document-text", label: "Note" },
+/** Mark and name per platform. Color is left to the photos. */
+const PLATFORM_TILE: Record<string, { icon: IoniconsIconName; label: string }> = {
+  x: { icon: "logo-x", label: "X" },
+  twitter: { icon: "logo-x", label: "X" },
+  youtube: { icon: "logo-youtube", label: "YouTube" },
+  instagram: { icon: "logo-instagram", label: "Instagram" },
+  facebook: { icon: "logo-facebook", label: "Facebook" },
+  reddit: { icon: "logo-reddit", label: "Reddit" },
+  tiktok: { icon: "logo-tiktok", label: "TikTok" },
+  threads: { icon: "logo-threads", label: "Threads" },
+  pinterest: { icon: "logo-pinterest", label: "Pinterest" },
+  linkedin: { icon: "logo-linkedin", label: "LinkedIn" },
+  github: { icon: "logo-github", label: "GitHub" },
+  link: { icon: "globe-outline", label: "Website" },
+  note: { icon: "document-text", label: "Note" },
 };
 
 export function platformTile(platform: string | null, kind: "link" | "text") {
@@ -114,7 +111,7 @@ export function platformTile(platform: string | null, kind: "link" | "text") {
   return PLATFORM_TILE[platform ?? ""] ?? PLATFORM_TILE.link;
 }
 
-/** True for platforms with their own cover color, false for ordinary sites. */
+/** True for platforms we know by name, false for ordinary sites. */
 export function isKnownPlatform(platform: string | null): boolean {
   return !!platform && platform !== "link" && platform !== "note" && platform in PLATFORM_TILE;
 }
