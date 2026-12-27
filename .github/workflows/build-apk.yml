@@ -109,7 +109,7 @@ jobs:
           test -f "$APK" || { echo "APK missing at $APK"; exit 1; }
           set -o pipefail
           gh release create "build-${{ github.run_number }}" \
-            "$APK#linkvault-apk-v0.5.6.apk" \
+            "$APK#linkvault-apk-v$(node -p "require('./package.json').version").apk" \
             --title "build-${{ github.run_number }}" \
             --notes "Link Vault Android APK — install over any previous build." 2>&1 | tee "$GITHUB_WORKSPACE/publish.log"
 
