@@ -38,6 +38,16 @@ export const FOLDER_LABELS: Record<string, string> = {
 
 const MODE_KEY = "linkvault.foldermode.v1";
 
+/** "Travel" and "travel" are one folder. */
+const sameCategory = (name: string) => name.trim().toLowerCase();
+
+/** The spelling most of the folder's saves use. */
+function usualName(items: VaultItem[]): string {
+  const uses = new Map<string, number>();
+  for (const i of items) uses.set(i.categoryName!, (uses.get(i.categoryName!) ?? 0) + 1);
+  return [...uses].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0][0];
+}
+
 export async function loadFolderMode(): Promise<FolderMode | null> {
   try {
     const v = await AsyncStorage.getItem(MODE_KEY);
@@ -53,7 +63,7 @@ export function saveFolderMode(mode: FolderMode): void {
 
 /** Before the user picks: categories once there are enough to browse by. */
 export function defaultFolderMode(items: VaultItem[]): FolderMode {
-  const names = new Set(items.map((i) => i.categoryName).filter(Boolean));
+  const names = new Set(items.flatMap((i) => (i.categoryName ? sameCategory(i.categoryName) : [])));
   return names.size >= 2 ? "category" : "platform";
 }
 
@@ -91,8 +101,8 @@ export function itemsInFolder(items: VaultItem[], key: string): VaultItem[] {
   if (key === "note") return items.filter((i) => i.kind === "text");
   if (key.startsWith(CAT_PREFIX)) {
     if (key === CAT_NONE) return items.filter((i) => !i.categoryName && i.kind === "link");
-    const name = key.slice(CAT_PREFIX.length);
-    return items.filter((i) => i.categoryName === name);
+    const name = sameCategory(key.slice(CAT_PREFIX.length));
+    return items.filter((i) => i.categoryName && sameCategory(i.categoryName) === name);
   }
   const keys = platformKeys(items);
   return items.filter((i) => keys.get(i.id) === key);
@@ -106,19 +116,23 @@ export function foldersFromItems(items: VaultItem[], mode: FolderMode = "platfor
 
   if (mode === "category") {
     const groups = new Map<string, VaultItem[]>();
+    const uncategorized: VaultItem[] = [];
     for (const i of items) {
-      // notes have their own folder; only uncategorized links need a home here
-      if (!i.categoryName && i.kind === "text") continue;
-      const key = i.categoryName ? `${CAT_PREFIX}${i.categoryName}` : CAT_NONE;
-      const group = groups.get(key);
+      if (!i.categoryName) {
+        // notes have their own folder; only uncategorized links need a home here
+        if (i.kind === "link") uncategorized.push(i);
+        continue;
+      }
+      const name = sameCategory(i.categoryName);
+      const group = groups.get(name);
       if (group) group.push(i);
-      else groups.set(key, [i]);
+      else groups.set(name, [i]);
     }
-    const keys = [...groups.keys()]
-      .filter((k) => k !== CAT_NONE)
-      .sort((a, b) => a.localeCompare(b));
-    if (groups.has(CAT_NONE)) keys.push(CAT_NONE);
-    for (const key of keys) folders.push({ key, items: groups.get(key)! });
+    const named = [...groups.values()]
+      .map((group) => ({ key: `${CAT_PREFIX}${usualName(group)}`, items: group }))
+      .sort((a, b) => a.key.localeCompare(b.key));
+    folders.push(...named);
+    if (uncategorized.length > 0) folders.push({ key: CAT_NONE, items: uncategorized });
   } else {
     const groups = new Map<string, VaultItem[]>();
     const keyOf = platformKeys(items);
