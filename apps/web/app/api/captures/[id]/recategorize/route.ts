@@ -1,6 +1,6 @@
 import { checkAuth, unauthorized } from "@/lib/auth";
 import { supabaseConfigured } from "@/lib/env";
-import { sb, sbErrorMessage } from "@/lib/supabase";
+import { sb, sbErrorMessage, sbRows } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
 
@@ -38,11 +38,19 @@ export async function POST(
   if (categoryId) {
     const catRes = await sb(`categories?id=eq.${categoryId}&select=name&limit=1`);
     const cats = (await catRes.json().catch(() => null)) as Array<{ name: string }> | null;
-    if (!catRes.ok || !cats?.length) {
+    if (!catRes.ok || !cats) return Response.json({ error: "db_error" }, { status: 500 });
+    if (!cats.length) {
       return Response.json({ error: "category_not_found" }, { status: 404 });
     }
     categoryName = cats[0].name;
   }
+
+  // what the item was and where it sat, so the correction teaches the AI something
+  const before = await sbRows<{ title: string | null; categories: { name: string } | null }>(
+    await sb(`items?id=eq.${id}&select=title,categories(name)&limit=1`)
+  );
+  if (!before) return Response.json({ error: "db_error" }, { status: 500 });
+  if (!before.length) return Response.json({ error: "not_found" }, { status: 404 });
 
   const patch = await sb(`items?id=eq.${id}`, {
     method: "PATCH",
@@ -64,7 +72,12 @@ export async function POST(
     body: JSON.stringify({
       item_id: id,
       kind: "recategorize",
-      payload: { category_id: categoryId, category_name: categoryName },
+      payload: {
+        category_id: categoryId,
+        category_name: categoryName,
+        from_name: before[0].categories?.name ?? null,
+        item_title: before[0].title?.slice(0, 120) ?? null,
+      },
     }),
   });
 

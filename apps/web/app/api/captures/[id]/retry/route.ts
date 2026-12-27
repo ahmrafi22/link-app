@@ -1,9 +1,9 @@
-import { aiEnrichItem, visionPassItem } from "@/lib/aiEnrich";
 import { checkAuth, unauthorized } from "@/lib/auth";
+import { selectItems } from "@/lib/columns";
 import { enrichItem } from "@/lib/enrich";
 import { supabaseConfigured } from "@/lib/env";
+import { runContentPasses } from "@/lib/pipeline";
 import { sb, sbErrorMessage } from "@/lib/supabase";
-import { transcriptPassItem } from "@/lib/transcripts";
 
 export const dynamic = "force-dynamic";
 // text/metadata waterfall is bounded (~3 fetch steps × 6 s); the IG audio
@@ -38,25 +38,10 @@ export async function POST(
     return Response.json({ error: "not_found" }, { status: 404 });
   }
 
-  // the AI pass rides along on a manual retry (summary/topics/category) —
-  // transcript + vision run first so categorization hears and sees the item
-  try {
-    await transcriptPassItem(id);
-  } catch {
-    // no captions available just skips the pass
-  }
-  try {
-    await visionPassItem(id);
-  } catch {
-    // thumbnail issues just skip the pass
-  }
-  try {
-    await aiEnrichItem(id, { force: true });
-  } catch {
-    // item is still enriched; AI stays optional
-  }
+  // transcript, vision and AI ride along on a manual retry
+  await runContentPasses(id, { force: true });
 
-  const res = await sb(`items?id=eq.${id}&select=*&limit=1`);
+  const res = await selectItems((columns) => sb(`items?id=eq.${id}&select=${columns}&limit=1`));
   const rows = (await res.json().catch(() => null)) as Array<Record<string, unknown>> | null;
   if (!res.ok || !rows?.length) {
     return Response.json(

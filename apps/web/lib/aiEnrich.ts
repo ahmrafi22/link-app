@@ -1,6 +1,6 @@
 import { aiConfigured, aiEmbed, aiJson, aiVision } from "./ai";
 import { cap } from "./normalize";
-import { sb } from "./supabase";
+import { sb, sbRows } from "./supabase";
 
 /**
  * Phase ④ — one LLM call per item (quota-friendly), exactly per PLAN.md:
@@ -83,27 +83,30 @@ async function categoriesWithCounts(): Promise<
     | null;
   if (!catsRes.ok || !cats) return [];
   const countsRes = await sb("items?category_id=not.is.null&select=category_id");
-  const rows = (await countsRes.json().catch(() => null)) as
-    | Array<{ category_id: string }>
-    | null;
+  const rows = await sbRows<{ category_id: string }>(countsRes);
   const counts = new Map<string, number>();
   for (const r of rows ?? []) counts.set(r.category_id, (counts.get(r.category_id) ?? 0) + 1);
   return cats.map((c) => ({ ...c, count: counts.get(c.id) ?? 0 }));
 }
 
+type Correction = {
+  category_name?: string | null;
+  from_name?: string | null;
+  item_title?: string | null;
+};
+
 async function recentCorrections(): Promise<string[]> {
   const res = await sb(
     "feedback_events?kind=eq.recategorize&order=created_at.desc&limit=10&select=payload"
   );
-  const rows = (await res.json().catch(() => null)) as
-    | Array<{ payload: { category_name?: string; from_name?: string } | null }>
-    | null;
+  const rows = await sbRows<{ payload: Correction | null }>(res);
   return (rows ?? [])
     .map((r) => {
       const to = r.payload?.category_name;
       const from = r.payload?.from_name;
       if (!to) return null;
-      return from ? `owner moved an item from "${from}" to "${to}"` : `owner filed an item under "${to}"`;
+      const what = r.payload?.item_title ? `"${r.payload.item_title}"` : "an item";
+      return from ? `owner moved ${what} from "${from}" to "${to}"` : `owner filed ${what} under "${to}"`;
     })
     .filter((s): s is string => Boolean(s));
 }
@@ -174,14 +177,12 @@ export async function aiEnrichItem(
         method: "POST",
         body: JSON.stringify({ source_item: id, match_count: 8 }),
       });
-      const rows = (await rel.json().catch(() => null)) as
-        | Array<{
-            id: string;
-            title: string | null;
-            platform: string | null;
-            similarity: number;
-          }>
-        | null;
+      const rows = await sbRows<{
+        id: string;
+        title: string | null;
+        platform: string | null;
+        similarity: number;
+      }>(rel);
       for (const r of rows ?? []) {
         if (r.id === id) continue;
         if (
@@ -241,11 +242,13 @@ export async function aiEnrichItem(
     const decision = (parsed.category_decision ?? {}) as Record<string, any>;
     const confidence = Math.min(1, Math.max(0, Number(decision.confidence) || 0));
     const patch: Record<string, unknown> = {
-      summary: cap(typeof parsed.summary === "string" ? parsed.summary : null, 500),
-      topics: sanitizeTopics(parsed.topics),
       status: "ready",
-      category_confidence: Math.round(confidence * 100) / 100,
     };
+    // a thin reply must not erase what an earlier pass already produced
+    const summary = cap(typeof parsed.summary === "string" ? parsed.summary : null, 500);
+    if (summary) patch.summary = summary;
+    const topics = sanitizeTopics(parsed.topics);
+    if (topics.length) patch.topics = topics;
 
     let assignedName: string | null = null;
     const manual = item.category_source === "manual";
@@ -265,10 +268,17 @@ export async function aiEnrichItem(
           assignedName = hit.name;
         }
       }
+      // a "new" category that already exists is used as is, never rewritten
+      const taken = cats.find((c) => c.name.toLowerCase() === newName.toLowerCase());
+      if (!assignedName && !existingName && taken && confidence >= MIN_NEW) {
+        patch.category_id = taken.id;
+        patch.category_source = "ai_matched";
+        assignedName = taken.name;
+      }
       if (!assignedName && !existingName && newName && confidence >= MIN_NEW && newName.length <= 40) {
         const create = await sb("categories?on_conflict=name", {
           method: "POST",
-          headers: { Prefer: "resolution=merge-duplicates,return=representation" },
+          headers: { Prefer: "resolution=ignore-duplicates,return=representation" },
           body: JSON.stringify({
             name: newName,
             description:
@@ -287,9 +297,13 @@ export async function aiEnrichItem(
           assignedName = created[0].name;
         }
       }
-      if (!assignedName) {
+      // no confident decision: keep the current category if there is one
+      if (assignedName) {
+        patch.category_confidence = Math.round(confidence * 100) / 100;
+      } else if (!item.category_id) {
         patch.category_id = null;
         patch.category_source = "none";
+        patch.category_confidence = Math.round(confidence * 100) / 100;
       }
     }
 

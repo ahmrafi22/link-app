@@ -1,12 +1,12 @@
 import { after } from "next/server";
 
-import { aiEnrichItem, visionPassItem } from "@/lib/aiEnrich";
 import { checkAuth, unauthorized } from "@/lib/auth";
+import { selectItems } from "@/lib/columns";
 import { enrichItem } from "@/lib/enrich";
 import { supabaseConfigured } from "@/lib/env";
 import { cap, detectPlatform, normalizeUrl, urlHash } from "@/lib/normalize";
-import { sb, sbErrorMessage } from "@/lib/supabase";
-import { transcriptPassItem } from "@/lib/transcripts";
+import { runContentPasses } from "@/lib/pipeline";
+import { sb, sbErrorMessage, sbRows } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
 // enrichment via after() lands in Phase ③; the insert itself is fast and
@@ -36,6 +36,9 @@ export async function POST(req: Request) {
   try {
     body = (await req.json()) as Record<string, unknown>;
   } catch {
+    return Response.json({ error: "invalid_json" }, { status: 400 });
+  }
+  if (!body || typeof body !== "object") {
     return Response.json({ error: "invalid_json" }, { status: 400 });
   }
 
@@ -68,28 +71,8 @@ export async function POST(req: Request) {
 
   // dedupe: same normalized URL → bump seen_count, keep the original
   if (url) {
-    const find = await sb(`items?url_hash=eq.${urlHash(url)}&select=id,seen_count&limit=1`);
-    const existing = (await find.json().catch(() => null)) as Array<{
-      id: string;
-      seen_count: number;
-    }> | null;
-    if (find.ok && existing?.length) {
-      const dup = existing[0];
-      const patch = await sb(`items?id=eq.${dup.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({
-          seen_count: dup.seen_count + 1,
-          last_seen_at: new Date().toISOString(),
-        }),
-      });
-      if (!patch.ok) {
-        return Response.json(
-          { error: "db_error", detail: sbErrorMessage(patch, await patch.json().catch(() => null)) },
-          { status: 500 }
-        );
-      }
-      return Response.json({ ok: true, saved: "existing", id: dup.id });
-    }
+    const duplicate = await bumpExisting(url);
+    if (duplicate) return duplicate;
   }
   const title = cap(str(body.title) || str(clientExtracted?.title), 300);  const row: Record<string, unknown> = {
     url,
@@ -119,6 +102,12 @@ export async function POST(req: Request) {
     body: JSON.stringify(row),
   });
   const inserted = (await insert.json().catch(() => null)) as Array<Record<string, unknown>> | null;
+  // the phone and the share receiver can post the same link at once; the loser
+  // of that race hits the url_hash unique index and counts as a duplicate
+  if (insert.status === 409 && url) {
+    const duplicate = await bumpExisting(url);
+    if (duplicate) return duplicate;
+  }
   if (!insert.ok || !inserted?.length) {
     return Response.json(
       { error: "db_error", detail: sbErrorMessage(insert, inserted) },
@@ -127,40 +116,51 @@ export async function POST(req: Request) {
   }
   const created = inserted[0];
 
-  // Phase ③ + ④: enrichment then the AI pass run after the response is sent
-  // — the capture returns in ~100ms and the item fills in over the next
-  // ~10-20s. Both are idempotent + guarded; failures leave retry paths.
+  // enrichment runs after the response is sent — the capture returns quickly
+  // and the item fills in afterwards. Failures leave retry paths.
   after(async () => {
     try {
       await enrichItem(String(created.id));
     } catch {
       // sweep/retry paths recover anything that ends up stale
     }
-    try {
-      // spoken content before AI — the category decision should hear it too
-      await transcriptPassItem(String(created.id));
-    } catch {
-      // platforms without captions / WAF'd fetches just skip the pass
-    }
-    try {
-      // vision first — the category decision should see the picture
-      await visionPassItem(String(created.id));
-    } catch {
-      // thumbnails that won't download just skip the pass
-    }
-    try {
-      await aiEnrichItem(String(created.id));
-    } catch {
-      // no key configured, quota exhausted — item stays uncategorized
-    }
+    await runContentPasses(String(created.id));
   });
 
   return Response.json({ ok: true, saved: "created", item: created }, { status: 201 });
 }
 
 /**
- * GET /api/captures?state=&limit= — newest-first feed.
- * (Cursor pagination arrives with the web triage UI.)
+ * Response for an already-saved URL (bumping seen_count), a db_error response
+ * when the lookup or update fails, or null when the URL is new.
+ */
+async function bumpExisting(url: string): Promise<Response | null> {
+  const find = await sb(`items?url_hash=eq.${urlHash(url)}&select=id,seen_count&limit=1`);
+  if (!find.ok) return dbError(find);
+  const existing = await sbRows<{ id: string; seen_count: number }>(find);
+  const dup = existing?.[0];
+  if (!dup) return null;
+  const patch = await sb(`items?id=eq.${dup.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({
+      seen_count: dup.seen_count + 1,
+      last_seen_at: new Date().toISOString(),
+    }),
+  });
+  if (!patch.ok) return dbError(patch);
+  return Response.json({ ok: true, saved: "existing", id: dup.id });
+}
+
+async function dbError(res: Response): Promise<Response> {
+  return Response.json(
+    { error: "db_error", detail: sbErrorMessage(res, await res.json().catch(() => null)) },
+    { status: 500 }
+  );
+}
+
+/**
+ * GET /api/captures?state=&limit=&offset= — newest-first feed. `nextOffset`
+ * is set when the page came back full.
  */
 export async function GET(req: Request) {
   if (!checkAuth(req)) return unauthorized();
@@ -172,17 +172,21 @@ export async function GET(req: Request) {
   const limitRaw = Number.parseInt(params.get("limit") ?? "50", 10);
   const limit = Number.isNaN(limitRaw) ? 50 : Math.min(Math.max(limitRaw, 1), 200);
   const state = params.get("state");
+  const offset = Math.max(Number.parseInt(params.get("offset") ?? "0", 10) || 0, 0);
 
   const query = new URLSearchParams({
     // embed the item's category (FK items.category_id → categories.id) so
     // clients can group by category without a second request
-    select: "*,categories(id,name,color)",
-    order: "created_at.desc",
+    order: "created_at.desc,id.desc",
+    offset: String(offset),
     limit: String(limit),
   });
   if (state && STATES.has(state)) query.set("state", `eq.${state}`);
 
-  const res = await sb(`items?${query.toString()}`);
+  const res = await selectItems((columns) => {
+    query.set("select", `${columns},categories(id,name,color)`);
+    return sb(`items?${query.toString()}`);
+  });
   const items = await res.json().catch(() => null);
   if (!res.ok) {
     return Response.json(
@@ -190,5 +194,6 @@ export async function GET(req: Request) {
       { status: 500 }
     );
   }
-  return Response.json({ ok: true, items });
+  const nextOffset = Array.isArray(items) && items.length === limit ? offset + limit : null;
+  return Response.json({ ok: true, items, nextOffset });
 }

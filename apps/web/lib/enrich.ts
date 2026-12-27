@@ -1,5 +1,5 @@
 import { cap, detectPlatform, urlHash } from "./normalize";
-import { sb } from "./supabase";
+import { sb, sbRows } from "./supabase";
 
 /**
  * Phase ③ — server enrichment waterfall. Runs post-response via after() and
@@ -415,8 +415,9 @@ export async function enrichItem(
   opts: { force?: boolean } = {}
 ): Promise<{ level: string; status: string } | null> {
   const res = await sb(`items?id=eq.${id}&select=*`);
-  const rows = (await res.json().catch(() => null)) as Array<Record<string, any>> | null;
-  const item = rows?.[0];
+  const rows = await sbRows<Record<string, any>>(res);
+  if (!rows) throw new Error("db_error");
+  const item = rows[0];
   if (!item) return null;
 
   // notes have nothing to fetch
@@ -460,10 +461,11 @@ export async function enrichItem(
 
   // `meta` needs migration 0003; if the column isn't there yet, apply the
   // enrichment anyway without it rather than failing the whole PATCH
-  const wrote = await sb(`items?id=eq.${id}`, { method: "PATCH", body: JSON.stringify(patch) });
+  let wrote = await sb(`items?id=eq.${id}`, { method: "PATCH", body: JSON.stringify(patch) });
   if (!wrote.ok && patch.meta) {
     delete patch.meta;
-    await sb(`items?id=eq.${id}`, { method: "PATCH", body: JSON.stringify(patch) });
+    wrote = await sb(`items?id=eq.${id}`, { method: "PATCH", body: JSON.stringify(patch) });
   }
+  if (!wrote.ok) throw new Error("db_error");
   return { level: String(level), status: String(patch.status) };
 }

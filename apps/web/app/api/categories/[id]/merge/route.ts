@@ -39,7 +39,8 @@ export async function POST(
   const names = (await namesRes.json().catch(() => null)) as
     | Array<{ id: string; name: string }>
     | null;
-  if (!namesRes.ok || !names || names.length < 2) {
+  if (!namesRes.ok || !names) return Response.json({ error: "db_error" }, { status: 500 });
+  if (names.length < 2) {
     return Response.json({ error: "categories_not_found" }, { status: 404 });
   }
   const from = names.find((n) => n.id === fromId)!;

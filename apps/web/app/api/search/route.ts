@@ -22,7 +22,7 @@ export async function GET(req: Request) {
   const state = params.get("state");
   if (!q) return Response.json({ ok: true, items: [], mode: "empty_query" });
 
-  const embedding = await aiEmbed(q);
+  const embedding = await aiEmbed(q, "RETRIEVAL_QUERY");
   const rpc = await sb("rpc/match_items", {
     method: "POST",
     body: JSON.stringify({

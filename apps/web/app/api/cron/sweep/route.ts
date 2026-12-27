@@ -1,9 +1,15 @@
+import { aiConfigured } from "@/lib/ai";
 import { enrichItem } from "@/lib/enrich";
-import { sb, sbErrorMessage } from "@/lib/supabase";
+import { runContentPasses } from "@/lib/pipeline";
+import { sb, sbErrorMessage, sbRows } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
 // Hobby max with Fluid Compute — the sweep enriches a batch of 10 within it
 export const maxDuration = 300;
+
+const BATCH = 10;
+const SWEEP_BUDGET_MS = 150_000;
+type Row = { id: string; created_at: string };
 
 /**
  * Manual/optional sweep — re-runs enrichment for stale pending/failed items
@@ -27,33 +33,41 @@ async function sweep(req: Request) {
 
   // items that never finished enriching, oldest first, small batch.
   // (Two plain queries — nested and()/or() logic trees parse unreliably.)
-  const cutoff = new Date(Date.now() - 86400_000).toISOString();
-  const base = "select=id,url,status&status=in.(pending,failed)&order=created_at.asc&limit=10";
-  const [neverTried, staleTried] = await Promise.all([
-    sb(`items?${base}&enriched_at=is.null`),
-    sb(`items?${base}&enriched_at=lt."${cutoff}"`),
+  const startedAt = Date.now();
+  const cutoff = new Date(startedAt - 86400_000).toISOString();
+  const base = `select=id,created_at&order=created_at.asc&limit=${BATCH}`;
+  const unfinished = `items?${base}&status=in.(pending,failed)`;
+  const responses = await Promise.all([
+    sb(`${unfinished}&enriched_at=is.null`),
+    sb(`${unfinished}&enriched_at=lt."${cutoff}"`),
   ]);
-  const neverRows = (await neverTried.json().catch(() => null)) as
-    | Array<{ id: string; url: string | null; status: string }>
-    | null;
-  const staleRows = (await staleTried.json().catch(() => null)) as
-    | Array<{ id: string; url: string | null; status: string }>
-    | null;
-  if (!neverTried.ok || !staleTried.ok || !neverRows || !staleRows) {
-    return Response.json(
-      { error: "db_error", detail: sbErrorMessage(neverTried.ok ? staleTried : neverTried, null) },
-      { status: 500 }
-    );
+  // enriched, but the AI pass never landed (quota, outage, key added later)
+  if (aiConfigured()) {
+    responses.push(await sb(`items?${base}&status=eq.ready&summary=is.null`));
   }
-  const byId = new Map<string, { id: string; url: string | null; status: string }>();
-  for (const row of [...neverRows, ...staleRows]) byId.set(row.id, row);
-  const stale = [...byId.values()].sort((a, b) => a.id.localeCompare(b.id)).slice(0, 10);
+  const byId = new Map<string, Row>();
+  for (const res of responses) {
+    if (!res.ok) {
+      return Response.json(
+        { error: "db_error", detail: sbErrorMessage(res, await res.json().catch(() => null)) },
+        { status: 500 }
+      );
+    }
+    for (const row of (await sbRows<Row>(res)) ?? []) byId.set(row.id, row);
+  }
+  const stale = [...byId.values()]
+    .sort((a, b) => a.created_at.localeCompare(b.created_at))
+    .slice(0, BATCH);
 
   const results: Array<{ id: string; level: string; status: string }> = [];
   for (const item of stale) {
+    // leave headroom under maxDuration; the next sweep takes the rest
+    if (Date.now() - startedAt > SWEEP_BUDGET_MS) break;
     try {
       const r = await enrichItem(item.id);
-      if (r) results.push({ id: item.id, level: r.level, status: r.status });
+      if (!r) continue;
+      await runContentPasses(item.id);
+      results.push({ id: item.id, level: r.level, status: r.status });
     } catch {
       // keep sweeping the rest
     }
@@ -73,7 +87,7 @@ async function sweep(req: Request) {
 
   return Response.json({
     ok: true,
-    swept: stale.length,
+    swept: results.length,
     results,
     time: new Date().toISOString(),
   });

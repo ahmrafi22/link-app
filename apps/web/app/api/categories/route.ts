@@ -1,7 +1,7 @@
 import { checkAuth, unauthorized } from "@/lib/auth";
 import { supabaseConfigured } from "@/lib/env";
 import { cap } from "@/lib/normalize";
-import { sb } from "@/lib/supabase";
+import { sb, sbRows } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
 
@@ -46,7 +46,7 @@ export async function POST(req: Request) {
   }
   const create = await sb("categories?on_conflict=name", {
     method: "POST",
-    headers: { Prefer: "resolution=merge-duplicates,return=representation" },
+    headers: { Prefer: "resolution=ignore-duplicates,return=representation" },
     body: JSON.stringify({
       name,
       description: cap(typeof body.description === "string" ? body.description : null, 200),
@@ -55,8 +55,16 @@ export async function POST(req: Request) {
     }),
   });
   const created = (await create.json().catch(() => null)) as Array<Record<string, unknown>> | null;
-  if (!create.ok || !created?.length) {
+  if (!create.ok || !created) {
     return Response.json({ error: "db_error" }, { status: 500 });
+  }
+  if (!created.length) {
+    // the name is taken: hand back that category without overwriting it
+    const found = await sbRows<Record<string, unknown>>(
+      await sb(`categories?name=eq.${encodeURIComponent(name)}&select=*&limit=1`)
+    );
+    if (!found?.length) return Response.json({ error: "db_error" }, { status: 500 });
+    return Response.json({ ok: true, category: found[0] });
   }
   return Response.json({ ok: true, category: created[0] }, { status: 201 });
 }

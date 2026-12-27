@@ -182,7 +182,10 @@ export async function aiVision(
 }
 
 /** 768-dim embedding for the pipeline. Null when the provider can't deliver. */
-export async function aiEmbed(text: string): Promise<number[] | null> {
+export async function aiEmbed(
+  text: string,
+  taskType: "RETRIEVAL_DOCUMENT" | "RETRIEVAL_QUERY" = "RETRIEVAL_DOCUMENT"
+): Promise<number[] | null> {
   const trimmed = text.slice(0, 6000);
   try {
     if (GEMINI_KEY) {
@@ -193,7 +196,7 @@ export async function aiEmbed(text: string): Promise<number[] | null> {
           headers: { "x-goog-api-key": GEMINI_KEY, "Content-Type": "application/json" },
           body: JSON.stringify({
             content: { parts: [{ text: trimmed }] },
-            taskType: "RETRIEVAL_DOCUMENT",
+            taskType,
             outputDimensionality: EMBED_DIMS,
           }),
           signal: AbortSignal.timeout(TIMEOUT_MS),
