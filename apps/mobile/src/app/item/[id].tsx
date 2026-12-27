@@ -1,11 +1,10 @@
+import Ionicons, { type IoniconsIconName } from "@react-native-vector-icons/ionicons";
 import * as Clipboard from "expo-clipboard";
 import * as WebBrowser from "expo-web-browser";
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Alert,
-  Image,
-  ImageStyle,
   Linking,
   Modal,
   Pressable,
@@ -19,6 +18,18 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import {
+  Cover,
+  createCardStyles,
+  formatWhen,
+  hasPicture,
+  IconButton,
+  isLongTitle,
+  ItemCard,
+  sourceLabel,
+  useImageRatio,
+} from "@/components/cards";
+import { ActionSheet, type SheetAction } from "@/components/sheet";
+import {
   createCategory,
   getApiConfig,
   listCategories,
@@ -30,7 +41,14 @@ import {
 import { extractForUrl } from "@/lib/extract";
 import { mergeServerIntoLocal, noteItemDeleted } from "@/lib/sync";
 import { domainOf, itemDisplayTitle, useVault, type VaultItem } from "@/lib/store";
-import { platformTile, useTheme, type ThemeColors } from "@/lib/theme";
+import {
+  fonts,
+  isKnownPlatform,
+  platformTile,
+  STAR,
+  useTheme,
+  type ThemeColors,
+} from "@/lib/theme";
 
 /** Human labels for the plan's enrichment_level values. */
 function levelLabel(item: VaultItem): string {
@@ -45,52 +63,40 @@ function levelLabel(item: VaultItem): string {
   }
 }
 
-/** One-line reason under the chips, so "no thumbnail" always has a why. */
-function levelHint(item: VaultItem): string | null {
+type DetailStyles = ReturnType<typeof createStyles>;
+
+/** Shown only when a save came back thin, so healthy ones stay quiet. */
+function thinReason(item: VaultItem): string | null {
   if (item.kind !== "link") return null;
-  if (item.serverStatus === "failed")
-    return "The server couldn't read this page either — re-try it below.";
-  if (!item.enrichmentLevel) return "Not fetched yet — runs automatically when the app opens.";
-  if (item.enrichmentLevel === "url_only")
-    return "This site shared nothing with us — it's login-walled or blocking non-browser visitors.";
-  if (!item.thumbnailUrl)
-    return "This page shared text only — no image without logging in.";
+  if (item.serverStatus === "failed") return "The server couldn't read this page.";
+  if (!item.enrichmentLevel) return "The preview hasn't been fetched yet.";
+  if (item.enrichmentLevel === "url_only") return "This site doesn't share a preview.";
   return null;
 }
 
-type DetailStyles = ReturnType<typeof createStyles>;
-
-function levelChipStyle(
-  level: VaultItem["enrichmentLevel"],
-  styles: DetailStyles
-): Record<string, unknown> {
-  if (level === "full") return styles.levelFull;
-  if (level === "metadata") return styles.levelMetadata;
-  return {};
-}
-
-function levelChipTextStyle(
-  level: VaultItem["enrichmentLevel"],
-  styles: DetailStyles
-): Record<string, unknown> {
-  if (level === "full") return styles.levelFullText;
-  if (level === "metadata") return styles.levelMetadataText;
-  return {};
+/** Who made it, when the platform told us. */
+function byline(item: VaultItem): string | null {
+  const v = item.meta?.author ?? item.meta?.subreddit;
+  return v ? String(v) : null;
 }
 
 export default function ItemDetailScreen() {
   const c = useTheme();
-  const styles = useMemo(() => createStyles(c), [c]);
+  const styles = useMemo(
+    () => StyleSheet.create({ ...createCardStyles(c), ...createStyles(c) }),
+    [c]
+  );
   const { id } = useLocalSearchParams<{ id: string }>();
 
   const { items, loaded, remove, updateMany, toggleFavorite } = useVault();
   const item = items.find((i) => i.id === id);
 
   const [notice, setNotice] = useState<string | null>(null);
-  const [transcriptOpen, setTranscriptOpen] = useState(false);
+  const [pageTextOpen, setPageTextOpen] = useState(false);
+  const [rawOpen, setRawOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [retrying, setRetrying] = useState(false);
-  const [heroRatio, setHeroRatio] = useState<number | null>(null);
   const [related, setRelated] = useState<
     Array<{ id: string; title: string | null; platform: string | null }> | null
   >(null);
@@ -99,22 +105,7 @@ export default function ItemDetailScreen() {
   const [newCat, setNewCat] = useState("");
   const [catBusy, setCatBusy] = useState(false);
 
-  const thumbnailUrl = item?.thumbnailUrl ?? null;
-  useEffect(() => {
-    setHeroRatio(null);
-    if (!thumbnailUrl) return;
-    let alive = true;
-    Image.getSize(
-      thumbnailUrl,
-      (w, h) => {
-        if (alive && w > 0 && h > 0) setHeroRatio(w / h);
-      },
-      () => {}
-    );
-    return () => {
-      alive = false;
-    };
-  }, [thumbnailUrl]);
+  const heroRatio = useImageRatio(item?.thumbnailUrl ?? null);
 
   useEffect(() => {
     if (!notice) return;
@@ -285,410 +276,401 @@ export default function ItemDetailScreen() {
   if (!loaded) {
     return (
       <SafeAreaView style={styles.safe}>
-        <Text style={styles.dim}>Loading…</Text>
       </SafeAreaView>
     );
   }
   if (!item) {
     return (
       <SafeAreaView style={styles.safe}>
-        <Header styles={styles} />
-        <Text style={styles.dim}>This item no longer exists.</Text>
+        <View style={styles.topBar}>
+          <IconButton icon="chevron-back" label="Back" color={c.text} onPress={() => router.back()} />
+        </View>
+        <Text style={styles.dim}>This save was deleted.</Text>
       </SafeAreaView>
     );
   }
 
+  const isNote = item.kind === "text";
+  const picture = hasPicture(item);
   const domain = domainOf(item);
-  const tile = platformTile(item.platform, item.kind);
+  const shareText = item.url ?? item.rawText ?? "";
   const serverFailed = item.serverStatus === "failed";
-  // local re-fetch is only offered where it can plausibly help — never on
-  // healthy items (the server retry card covers failed ones)
-  const localWeak =
-    item.kind === "link" && (!item.enrichmentLevel || item.enrichmentLevel === "url_only");
-  const metaRows: Array<[string, string]> = [];
-  if (item.kind === "link") {
-    // diagnostics: shows whether data was fetched, and how many attempts it took
-    metaRows.push([
-      "Page data",
-      `${levelLabel(item)}${
-        item.enrichAttempts > 0 ? ` · ${item.enrichAttempts} attempts` : ""
-      }`,
-    ]);
+  const thin = thinReason(item);
+  const retryBusy = refreshing || retrying;
+  // what the page said about itself; the summary, when there is one, leads
+  // (for posts the page text can simply be the title again — say it once)
+  const title = itemDisplayTitle(item);
+  const description = item.description?.trim() === title.trim() ? null : item.description;
+  const lead = item.summary ?? description;
+  const pageText = item.summary ? description : null;
+  const by = byline(item);
+
+  const detailRows: Array<[string, string]> = [];
+  if (domain) detailRows.push(["Site", item.siteName ? `${item.siteName} (${domain})` : domain]);
+  for (const [k, v] of Object.entries(item.meta ?? {})) {
+    detailRows.push([k.charAt(0).toUpperCase() + k.slice(1), String(v)]);
   }
-  if (item.siteName) metaRows.push(["Source", item.siteName]);
-  if (domain) metaRows.push(["Domain", domain]);
-  if (item.meta) {
-    for (const [k, v] of Object.entries(item.meta)) {
-      metaRows.push([k.charAt(0).toUpperCase() + k.slice(1), String(v)]);
-    }
-  }
-  metaRows.push(["Captured", new Date(item.createdAt).toLocaleString()]);
+  if (!isNote && item.rawText) detailRows.push(["Shared with", item.rawText]);
+  detailRows.push(["Saved", new Date(item.createdAt).toLocaleString()]);
   if (item.seenCount > 1) {
-    metaRows.push([
-      "Shared again",
-      `${item.seenCount} times · last ${new Date(item.lastSeenAt).toLocaleString()}`,
+    detailRows.push([
+      "Saved again",
+      `${item.seenCount} times, last ${new Date(item.lastSeenAt).toLocaleString()}`,
     ]);
   }
+  if (!isNote) {
+    detailRows.push([
+      "Page data",
+      `${levelLabel(item)}${item.enrichAttempts > 0 ? `, ${item.enrichAttempts} attempts` : ""}`,
+    ]);
+  }
+
+  const relatedItems = (related ?? [])
+    .map((r) => items.find((i) => i.serverId === r.id))
+    .filter((i): i is VaultItem => !!i && i.id !== item.id)
+    .slice(0, 6);
+
+  const copy = () => {
+    if (shareText) void Clipboard.setStringAsync(shareText);
+    setNotice("Copied");
+  };
+  const menuActions: SheetAction[] = [];
+  if (!isNote) {
+    menuActions.push({ icon: "copy-outline", label: "Copy link", onPress: copy });
+  }
+  if (item.serverId) {
+    menuActions.push({
+      icon: "albums-outline",
+      label: "Change category",
+      onPress: () => void openPicker(),
+    });
+  }
+  menuActions.push({
+    icon: "trash-outline",
+    label: "Delete",
+    destructive: true,
+    onPress: () =>
+      Alert.alert("Delete this save?", itemDisplayTitle(item), [
+        { text: "Cancel", style: "cancel" },
+        { text: "Delete", style: "destructive", onPress: confirmDelete },
+      ]),
+  });
 
   return (
     <SafeAreaView style={styles.safe}>
-      <ScrollView contentContainerStyle={styles.content} stickyHeaderIndices={[0]}>
-        <View style={styles.topBar}>
-          <Pressable
-            onPress={() => router.back()}
-            hitSlop={12}
-            accessibilityRole="button"
-            accessibilityLabel="Back"
-          >
-            <Text style={styles.back}>‹</Text>
-          </Pressable>
-          <View style={styles.topBarSpacer} />
-          {item.kind === "link" && (
-            <Pressable
-              onPress={() => toggleFavorite(item.id)}
-              hitSlop={12}
-              accessibilityRole="button"
-              accessibilityLabel={item.favorite ? "Unstar" : "Star"}
-            >
-              <Text style={[styles.star, item.favorite && styles.starActive]}>
-                {item.favorite ? "★" : "☆"}
-              </Text>
-            </Pressable>
-          )}
-        </View>
+      <View style={styles.topBar}>
+        <IconButton icon="chevron-back" label="Back" color={c.text} onPress={() => router.back()} />
+        <IconButton
+          icon={item.favorite ? "star" : "star-outline"}
+          label={item.favorite ? "Remove star" : "Star"}
+          color={item.favorite ? STAR : c.text}
+          onPress={() => toggleFavorite(item.id)}
+        />
+      </View>
 
-        {item.thumbnailUrl ? (
-          <View style={[styles.hero, heroRatio != null && { aspectRatio: Math.min(Math.max(heroRatio, 0.6), 3) }]}>
-            <Image
-              source={{ uri: item.thumbnailUrl }}
-              style={styles.heroImage}
-              resizeMode="cover"
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        {!isNote && (
+          <Cover
+            item={item}
+            size="lg"
+            style={[
+              styles.hero,
+              picture
+                ? { aspectRatio: Math.min(Math.max(heroRatio ?? 1.5, 0.8), 2.2) }
+                : { minHeight: 230 },
+            ]}
+          />
+        )}
+
+        <View style={styles.headline}>
+          {/* a cover without a picture already carries the title */}
+          {(isNote ? !!item.title : picture) && (
+            <Text style={[styles.title, isLongTitle(title) && styles.titleLong]}>{title}</Text>
+          )}
+          <View style={styles.source}>
+            <Ionicons
+              name={platformTile(item.platform, item.kind).icon}
+              size={14}
+              color={c.dim}
             />
-          </View>
-        ) : (
-          <View style={[styles.hero, styles.heroFallback, { backgroundColor: tile.bg }]}>
-            <Text style={[styles.heroGlyph, tile.glyph.length > 1 && styles.heroGlyphSmall]}>
-              {tile.glyph}
+            <Text style={styles.byline} numberOfLines={1}>
+              {[sourceLabel(item), by, formatWhen(item.lastSeenAt || item.createdAt)]
+                .filter(Boolean)
+                .join(" · ")}
             </Text>
           </View>
-        )}
-
-        <Text style={styles.title}>{itemDisplayTitle(item)}</Text>
-
-        <View style={styles.chipRow}>
-          <View style={styles.chip}>
-            <Text style={styles.chipText}>{item.platform ?? (item.kind === "text" ? "note" : "link")}</Text>
-          </View>
-          {item.kind === "link" && (
-            <View style={[styles.chip, levelChipStyle(item.enrichmentLevel, styles)]}>
-              <Text
-                style={[styles.chipText, levelChipTextStyle(item.enrichmentLevel, styles)]}
-              >
-                {levelLabel(item)}
-              </Text>
-            </View>
-          )}
-          {item.categoryName && (
-            <View style={[styles.chip, styles.categoryChip]}>
-              <Text style={[styles.chipText, styles.categoryChipText]}>
-                🏷 {item.categoryName}
-              </Text>
-            </View>
-          )}
         </View>
 
-        {levelHint(item) ? <Text style={styles.levelHint}>{levelHint(item)}</Text> : null}
+        {isNote && item.rawText ? <Text style={styles.note}>{item.rawText}</Text> : null}
 
-        {serverFailed && (
-          <View style={styles.retryCard}>
-            <Text style={styles.retryTitle}>Server fetch failed</Text>
-            <Text style={styles.retryHint}>
-              Your backend couldn't read this page yet — no title, description or
-              thumbnail came back. One tap re-tries it from the server.
-            </Text>
+        {thin && (
+          <View style={styles.thin}>
+            <Text style={styles.thinText}>{thin}</Text>
             <Pressable
-              style={({ pressed }) => [styles.retryBtn, pressed && { opacity: 0.85 }]}
-              onPress={() => void retryServer()}
-              disabled={retrying}
+              onPress={() => void (serverFailed ? retryServer() : refresh())}
+              disabled={retryBusy}
+              hitSlop={10}
               accessibilityRole="button"
-              accessibilityLabel="Retry server fetch"
             >
-              <Text style={styles.retryBtnText}>
-                {retrying ? "Retrying…" : "↻ Retry server fetch"}
+              <Text style={[styles.link, retryBusy && { opacity: 0.5 }]}>
+                {retryBusy ? "Trying…" : "Try again"}
               </Text>
             </Pressable>
           </View>
         )}
 
-        {item.description ? (
-          <Text style={styles.description}>{item.description}</Text>
-        ) : null}
+        {lead ? <Text style={styles.lead}>{lead}</Text> : null}
 
-        {item.summary ? (
-          <View style={styles.summaryCard}>
-            <Text style={styles.summaryLabel}>✦ AI summary</Text>
-            <Text style={styles.summaryText}>{item.summary}</Text>
-          </View>
-        ) : null}
-
-        {item.imageContext ? (
-          <View style={styles.summaryCard}>
-            <Text style={styles.summaryLabel}>🖼 In the image</Text>
-            <Text style={styles.summaryText}>{item.imageContext}</Text>
-          </View>
-        ) : null}
-
-        {item.transcript ? (
-          <View style={styles.summaryCard}>
-            <Text style={styles.summaryLabel}>🔊 Spoken content</Text>
-            <Text style={styles.summaryText} numberOfLines={transcriptOpen ? undefined : 8}>
-              {item.transcript}
+        {pageText ? (
+          <Pressable
+            onPress={() => setPageTextOpen((v) => !v)}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: pageTextOpen }}
+            accessibilityHint="Shows the full text from the page"
+          >
+            <Text style={styles.pageText} numberOfLines={pageTextOpen ? undefined : 3}>
+              {pageText}
             </Text>
-            {item.transcript.length > 600 ? (
-              <Pressable
-                onPress={() => setTranscriptOpen((v) => !v)}
-                accessibilityRole="button"
-                hitSlop={8}
-              >
-                <Text style={styles.transcriptToggle}>
-                  {transcriptOpen ? "Show less" : "Show all"}
-                </Text>
-              </Pressable>
-            ) : null}
-          </View>
+          </Pressable>
         ) : null}
 
-        {item.topics && item.topics.length > 0 ? (
-          <View style={styles.chipRow}>
-            {item.topics.map((t) => (
-              <View key={t} style={[styles.chip, styles.topicChip]}>
-                <Text style={[styles.chipText, styles.topicChipText]}>#{t}</Text>
-              </View>
+        {(item.categoryName || item.serverId || (item.topics?.length ?? 0) > 0) && (
+          <View style={styles.tags}>
+            {(item.categoryName || item.serverId) && (
+              <Pressable
+                onPress={() => void openPicker()}
+                disabled={!item.serverId || catBusy}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  item.categoryName ? `Category: ${item.categoryName}` : "Add to a category"
+                }
+                style={({ pressed }) => [styles.category, pressed && { opacity: 0.7 }]}
+              >
+                <Text style={styles.categoryText}>{item.categoryName ?? "Add to a category"}</Text>
+                {item.serverId ? (
+                  <Ionicons name="chevron-down" size={14} color={c.accent} />
+                ) : null}
+              </Pressable>
+            )}
+            {(item.topics ?? []).map((t) => (
+              <Text key={t} style={styles.topic}>
+                #{t}
+              </Text>
             ))}
           </View>
-        ) : null}
+        )}
 
-        {item.kind === "text" && item.rawText ? (
-          <View style={styles.noteCard}>
-            <Text style={styles.noteText}>{item.rawText}</Text>
-          </View>
-        ) : null}
-
-        <View style={styles.buttonRow}>
-          {item.url && (
-            <Pressable style={styles.primaryBtn} onPress={() => void openLink(item.url!)}>
-              <Text style={styles.primaryBtnText}>Open link</Text>
-            </Pressable>
-          )}
-          {item.url && !serverFailed && localWeak && (
-            <Pressable
-              style={styles.secondaryBtn}
-              onPress={() => void refresh()}
-              accessibilityLabel="Re-fetch page data"
-            >
-              <Text style={styles.secondaryBtnText}>{refreshing ? "…" : "↻"}</Text>
-            </Pressable>
-          )}
-          {item.serverId && (
-            <Pressable
-              style={styles.secondaryBtn}
-              onPress={() => void openPicker()}
-              accessibilityLabel="Change category"
-            >
-              <Text style={styles.secondaryBtnText}>🏷</Text>
-            </Pressable>
-          )}
-          <Pressable
-            style={styles.secondaryBtn}
-            onPress={() => {
-              const text = item.url ?? item.rawText ?? "";
-              if (text) void Share.share({ message: text });
-            }}
-            accessibilityLabel="Share"
-          >
-            <Text style={styles.secondaryBtnText}>↗</Text>
-          </Pressable>
-          <Pressable
-            style={styles.secondaryBtn}
-            onPress={() => {
-              const text = item.url ?? item.rawText ?? "";
-              if (text) void Clipboard.setStringAsync(text);
-              setNotice("Copied");
-            }}
-            accessibilityLabel="Copy"
-          >
-            <Text style={styles.secondaryBtnText}>⧉</Text>
-          </Pressable>
-          <Pressable
-            style={styles.secondaryBtn}
-            onPress={() =>
-              Alert.alert("Delete item?", itemDisplayTitle(item), [
-                { text: "Cancel", style: "cancel" },
-                { text: "Delete", style: "destructive", onPress: confirmDelete },
-              ])
-            }
-            accessibilityLabel="Delete"
-          >
-            <Text style={[styles.secondaryBtnText, { color: "#E5484D" }]}>✕</Text>
-          </Pressable>
-        </View>
-
-        <View style={styles.metaCard}>
-          {item.url ? (
-            <MetaRow
-              label="Link"
-              value={item.url}
-              onPress={() => void openLink(item.url!)}
-              styles={styles}
-            />
+        <View style={styles.folds}>
+          {item.transcript ? (
+            <Fold icon="mic-outline" label="Transcript" styles={styles} color={c.dim}>
+              <Text style={styles.foldText}>{item.transcript}</Text>
+            </Fold>
           ) : null}
-          {metaRows.map(([label, value]) => (
-            <MetaRow key={label} label={label} value={value} styles={styles} />
-          ))}
-        </View>
-
-        {(() => {
-          const relatedNav = (related ?? [])
-            .map((r) => ({ ...r, localId: items.find((i) => i.serverId === r.id)?.id ?? null }))
-            .filter((r) => r.localId !== null)
-            .slice(0, 6);
-          if (relatedNav.length === 0) return null;
-          return (
-            <View style={styles.relatedWrap}>
-              <Text style={styles.relatedTitle}>Related</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                <View style={{ flexDirection: "row", gap: 10 }}>
-                  {relatedNav.map((r) => (
-                    <Pressable
-                      key={r.id}
-                      style={styles.relatedCard}
-                      onPress={() => r.localId && router.push(`/item/${r.localId}`)}
-                      accessibilityRole="button"
-                      accessibilityLabel={r.title ?? "Related item"}
-                    >
-                      <Text style={styles.relatedPlatform}>{r.platform ?? "•"}</Text>
-                      <Text style={styles.relatedTitleText} numberOfLines={2}>
-                        {r.title ?? "Untitled"}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </View>
-              </ScrollView>
-            </View>
-          );
-        })()}
-
-        <View style={styles.metaCard}>
-          <View style={styles.rawHeader}>
-            <Text style={styles.rawTitle}>All captured data (alpha)</Text>
-            <Text style={styles.rawHint}>every field currently held for this item</Text>
-          </View>
-          {flattenItem(item).map(([key, value], i) => (
-            <View
-              key={`${key}-${i}`}
-              style={styles.rawRow}
+          {item.imageContext ? (
+            <Fold icon="image-outline" label="In the picture" styles={styles} color={c.dim}>
+              <Text style={styles.foldText}>{item.imageContext}</Text>
+            </Fold>
+          ) : null}
+          <Fold icon="information-circle-outline" label="Details" styles={styles} color={c.dim}>
+            {item.url ? (
+              <Text style={[styles.link, styles.url]} onPress={() => void openLink(item.url!)}>
+                {item.url}
+              </Text>
+            ) : null}
+            {detailRows.map(([label, value]) => (
+              <DetailRow key={label} label={label} value={value} styles={styles} />
+            ))}
+            <Pressable
+              onPress={() => setRawOpen((v) => !v)}
+              hitSlop={8}
+              accessibilityRole="button"
+              style={styles.rawToggle}
             >
-              <Text style={styles.rawKey}>{key}</Text>
-              <Text style={styles.rawValue}>{value}</Text>
-            </View>
-          ))}
+              <Text style={styles.link}>{rawOpen ? "Hide raw fields" : "Show raw fields"}</Text>
+            </Pressable>
+            {rawOpen
+              ? flattenItem(item).map(([key, value], i) => (
+                  <DetailRow key={`${key}-${i}`} label={key} value={value} styles={styles} />
+                ))
+              : null}
+          </Fold>
         </View>
 
-        {notice ? (
-          <View style={styles.snackbar} pointerEvents="none">
-            <Text style={styles.snackbarText}>{notice}</Text>
+        {relatedItems.length > 0 && (
+          <View style={styles.related}>
+            <Text style={styles.relatedTitle}>Related</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.relatedScroll}
+              contentContainerStyle={styles.relatedRow}
+            >
+              {relatedItems.map((r) => (
+                <View key={r.id} style={styles.relatedItem}>
+                  <ItemCard
+                    item={r}
+                    styles={styles}
+                    coverStyle={styles.relatedCover}
+                    onPress={() => router.push(`/item/${r.id}`)}
+                  />
+                </View>
+              ))}
+            </ScrollView>
           </View>
-        ) : null}
-
-        <Modal
-          visible={catPicker}
-          transparent
-          animationType="slide"
-          onRequestClose={() => setCatPicker(false)}
-        >
-          <Pressable style={styles.sheetBackdrop} onPress={() => setCatPicker(false)}>
-            <Pressable style={styles.sheet} onPress={() => {}}>
-              <Text style={styles.sheetTitle}>Choose category</Text>
-              <ScrollView style={styles.sheetList}>
-                {cats.map((cat) => (
-                  <Pressable
-                    key={cat.id}
-                    style={[
-                      styles.sheetRow,
-                      item.categoryId === cat.id && styles.sheetRowActive,
-                    ]}
-                    onPress={() => void applyCategory(cat.id, cat.name)}
-                    accessibilityRole="button"
-                  >
-                    <Text style={styles.sheetRowName} numberOfLines={1}>
-                      {cat.name}
-                    </Text>
-                    <Text style={styles.sheetRowCount}>{cat.count}</Text>
-                  </Pressable>
-                ))}
-                <Pressable
-                  style={styles.sheetRow}
-                  onPress={() => void applyCategory(null, null)}
-                  accessibilityRole="button"
-                >
-                  <Text style={[styles.sheetRowName, { color: c.dim }]}>Uncategorized</Text>
-                </Pressable>
-              </ScrollView>
-              <View style={styles.sheetNewRow}>
-                <TextInput
-                  style={styles.sheetInput}
-                  value={newCat}
-                  onChangeText={setNewCat}
-                  placeholder="New category…"
-                  placeholderTextColor={c.dim}
-                  autoCapitalize="words"
-                  onSubmitEditing={() => void createAndApply()}
-                />
-                <Pressable
-                  style={styles.sheetCreateBtn}
-                  onPress={() => void createAndApply()}
-                  accessibilityRole="button"
-                >
-                  <Text style={styles.sheetCreateText}>{catBusy ? "…" : "Add"}</Text>
-                </Pressable>
-              </View>
-            </Pressable>
-          </Pressable>
-        </Modal>
+        )}
       </ScrollView>
+
+      <View style={styles.actions}>
+        <Pressable
+          style={({ pressed }) => [styles.primaryBtn, pressed && { opacity: 0.85 }]}
+          onPress={() => (item.url ? void openLink(item.url) : copy())}
+          accessibilityRole="button"
+        >
+          <Text style={styles.primaryBtnText} numberOfLines={1}>
+            {!item.url
+              ? "Copy text"
+              : isKnownPlatform(item.platform)
+                ? `Open on ${sourceLabel(item)}`
+                : `Open ${domain ?? "link"}`}
+          </Text>
+        </Pressable>
+        <IconButton
+          icon="share-social-outline"
+          label="Share"
+          size={52}
+          color={c.text}
+          background={c.surfaceAlt}
+          onPress={() => {
+            if (shareText) void Share.share({ message: shareText });
+          }}
+        />
+        <IconButton
+          icon="ellipsis-horizontal"
+          label="More"
+          size={52}
+          color={c.text}
+          background={c.surfaceAlt}
+          onPress={() => setMenuOpen(true)}
+        />
+      </View>
+
+      {notice ? (
+        <View style={styles.snackbar} pointerEvents="none">
+          <Text style={styles.snackbarText}>{notice}</Text>
+        </View>
+      ) : null}
+
+      <ActionSheet
+        title={menuOpen ? itemDisplayTitle(item) : null}
+        actions={menuActions}
+        onClose={() => setMenuOpen(false)}
+      />
+
+      <Modal
+        visible={catPicker}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setCatPicker(false)}
+      >
+        <Pressable style={styles.sheetBackdrop} onPress={() => setCatPicker(false)}>
+          <Pressable style={styles.sheet} onPress={() => {}}>
+            <Text style={styles.sheetTitle}>Choose category</Text>
+            <ScrollView style={styles.sheetList}>
+              {cats.map((cat) => (
+                <Pressable
+                  key={cat.id}
+                  style={[
+                    styles.sheetRow,
+                    item.categoryId === cat.id && styles.sheetRowActive,
+                  ]}
+                  onPress={() => void applyCategory(cat.id, cat.name)}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.sheetRowName} numberOfLines={1}>
+                    {cat.name}
+                  </Text>
+                  <Text style={styles.sheetRowCount}>{cat.count}</Text>
+                </Pressable>
+              ))}
+              <Pressable
+                style={styles.sheetRow}
+                onPress={() => void applyCategory(null, null)}
+                accessibilityRole="button"
+              >
+                <Text style={[styles.sheetRowName, { color: c.dim }]}>Uncategorized</Text>
+              </Pressable>
+            </ScrollView>
+            <View style={styles.sheetNewRow}>
+              <TextInput
+                style={styles.sheetInput}
+                value={newCat}
+                onChangeText={setNewCat}
+                placeholder="New category…"
+                placeholderTextColor={c.dim}
+                autoCapitalize="words"
+                onSubmitEditing={() => void createAndApply()}
+              />
+              <Pressable
+                style={styles.sheetCreateBtn}
+                onPress={() => void createAndApply()}
+                accessibilityRole="button"
+              >
+                <Text style={styles.sheetCreateText}>{catBusy ? "…" : "Add"}</Text>
+              </Pressable>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </SafeAreaView>
   );
 }
 
-function Header({ styles }: { styles: ReturnType<typeof createStyles> }) {
+/** A closed row that opens in place: there when wanted, silent when not. */
+function Fold({
+  icon,
+  label,
+  color,
+  styles,
+  children,
+}: {
+  icon: IoniconsIconName;
+  label: string;
+  color: string;
+  styles: DetailStyles;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
   return (
-    <View style={styles.topBar}>
-      <Pressable onPress={() => router.back()} hitSlop={12} accessibilityRole="button">
-        <Text style={styles.back}>‹</Text>
+    <View style={styles.fold}>
+      <Pressable
+        onPress={() => setOpen((v) => !v)}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        style={({ pressed }) => [styles.foldHead, pressed && { opacity: 0.6 }]}
+      >
+        <Ionicons name={icon} size={19} color={color} />
+        <Text style={styles.foldLabel}>{label}</Text>
+        <Ionicons name={open ? "chevron-up" : "chevron-down"} size={17} color={color} />
       </Pressable>
-      <View style={styles.topBarSpacer} />
+      {open ? <View style={styles.foldBody}>{children}</View> : null}
     </View>
   );
 }
 
-function MetaRow({
+function DetailRow({
   label,
   value,
-  onPress,
   styles,
 }: {
   label: string;
   value: string;
-  onPress?: () => void;
-  styles: ReturnType<typeof createStyles>;
+  styles: DetailStyles;
 }) {
   return (
-    <Pressable onPress={onPress} disabled={!onPress} style={styles.metaRow}>
-      <Text style={styles.metaLabel}>{label}</Text>
-      <Text style={[styles.metaValue, onPress && styles.metaLink]} numberOfLines={onPress ? 1 : undefined}>
-        {value}
-      </Text>
-    </Pressable>
+    <View style={styles.detailRow}>
+      <Text style={styles.detailLabel}>{label}</Text>
+      <Text style={styles.detailValue}>{value}</Text>
+    </View>
   );
 }
 
@@ -716,79 +698,109 @@ function flattenItem(item: VaultItem): Array<[string, string]> {
 function createStyles(c: ThemeColors) {
   return StyleSheet.create({
     safe: { flex: 1, backgroundColor: c.bg },
-    content: { padding: 16, gap: 14, paddingBottom: 40 },
     topBar: {
       flexDirection: "row",
-      alignItems: "center",
-      marginHorizontal: -8,
-      backgroundColor: c.bg,
+      justifyContent: "space-between",
+      paddingHorizontal: 10,
+      paddingTop: 4,
+      paddingBottom: 6,
     },
-    topBarSpacer: { flex: 1 },
-    back: { fontSize: 34, color: c.text, lineHeight: 38, paddingHorizontal: 8 },
-    star: { fontSize: 24, color: c.dim, paddingHorizontal: 8 },
-    starActive: { color: "#F5B83D" },
-    hero: {
-      borderRadius: 20,
-      overflow: "hidden",
+    content: { paddingHorizontal: 20, paddingBottom: 32, gap: 18 },
+    hero: { borderRadius: 24 },
+    headline: { gap: 8 },
+    title: {
+      fontFamily: fonts.display,
+      fontSize: 29,
+      lineHeight: 34,
+      letterSpacing: -0.8,
+      color: c.text,
+    },
+    titleLong: { fontFamily: fonts.heading, fontSize: 21, lineHeight: 28, letterSpacing: -0.3 },
+    byline: { flexShrink: 1, fontSize: 14, color: c.dim },
+    note: { fontSize: 19, lineHeight: 29, color: c.text },
+    lead: { fontSize: 17, lineHeight: 26, color: c.text },
+    pageText: { fontSize: 15, lineHeight: 22, color: c.dim },
+    link: { fontSize: 14, fontWeight: "600", color: c.accent },
+    url: { fontWeight: "400", paddingBottom: 8 },
+    thin: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      backgroundColor: c.surfaceAlt,
+      borderRadius: 16,
+      paddingHorizontal: 16,
+      paddingVertical: 13,
+    },
+    thinText: { flex: 1, fontSize: 14, lineHeight: 20, color: c.text },
+    tags: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 12, rowGap: 8 },
+    category: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 5,
+      backgroundColor: c.accentSoft,
+      borderRadius: 999,
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+    },
+    categoryText: { fontSize: 14, fontWeight: "600", color: c.accent },
+    topic: { fontSize: 14, color: c.dim },
+    folds: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line },
+    fold: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line },
+    foldHead: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52 },
+    foldLabel: { flex: 1, fontSize: 15.5, fontWeight: "500", color: c.text },
+    foldBody: { paddingBottom: 16 },
+    foldText: { fontSize: 15, lineHeight: 23, color: c.text },
+    detailRow: { flexDirection: "row", gap: 12, paddingVertical: 6 },
+    detailLabel: { width: 104, fontSize: 13.5, lineHeight: 19, color: c.dim },
+    detailValue: { flex: 1, fontSize: 13.5, lineHeight: 19, color: c.text },
+    rawToggle: { paddingVertical: 10 },
+    related: { gap: 12 },
+    relatedTitle: {
+      fontFamily: fonts.heading,
+      fontSize: 22,
+      lineHeight: 28,
+      letterSpacing: -0.5,
+      color: c.text,
+    },
+    relatedScroll: { marginHorizontal: -20 },
+    relatedRow: { paddingHorizontal: 20, gap: 12 },
+    relatedItem: { width: 132 },
+    relatedCover: { height: 156 },
+    actions: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      paddingHorizontal: 20,
+      paddingTop: 10,
+      paddingBottom: 12,
+    },
+    primaryBtn: {
+      flex: 1,
+      height: 52,
+      borderRadius: 26,
+      paddingHorizontal: 18,
+      backgroundColor: c.accentFill,
       alignItems: "center",
       justifyContent: "center",
-      height: 190,
     },
-    heroImage: { width: "100%", height: "100%" } as ImageStyle,
-    heroFallback: { height: 120 },
-    heroGlyph: { fontSize: 56, fontWeight: "800", color: "#FFFFFF", opacity: 0.92 },
-    heroGlyphSmall: { fontSize: 40 },
-    title: { fontSize: 22, fontWeight: "800", color: c.text, lineHeight: 28, letterSpacing: -0.4 },
-    chipRow: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
-    chip: {
-      backgroundColor: c.surfaceAlt,
-      borderRadius: 999,
-      paddingHorizontal: 12,
-      paddingVertical: 5,
-    },
-    chipText: { fontSize: 12.5, fontWeight: "600", color: c.text },
-    levelFull: { backgroundColor: "#1E3A2F" },
-    levelFullText: { color: "#63D68F" },
-    levelMetadata: { backgroundColor: "#1F2A3D" },
-    levelMetadataText: { color: "#7EB3E8" },
-    categoryChip: { backgroundColor: c.accentSoft },
-    categoryChipText: { color: c.accent },
-    description: { fontSize: 15, color: c.dim, lineHeight: 22 },
-    summaryCard: {
-      backgroundColor: c.accentSoft,
-      borderRadius: 16,
-      padding: 14,
-      gap: 4,
-    },
-    summaryLabel: { fontSize: 11.5, fontWeight: "800", color: c.accent, textTransform: "uppercase" },
-    summaryText: { fontSize: 14.5, color: c.text, lineHeight: 21 },
-    transcriptToggle: { fontSize: 12.5, fontWeight: "700", color: c.accent, marginTop: 4 },
-    topicChip: { backgroundColor: c.surfaceAlt },
-    topicChipText: { color: c.dim },
-    relatedWrap: { gap: 8 },
-    relatedTitle: { fontSize: 12, fontWeight: "700", color: c.dim, textTransform: "uppercase" },
-    relatedCard: {
-      width: 150,
-      backgroundColor: c.surface,
-      borderRadius: 12,
-      borderWidth: 1,
-      borderColor: c.border,
-      padding: 10,
-      gap: 4,
-    },
-    relatedPlatform: { fontSize: 11, color: c.dim, fontWeight: "700" },
-    relatedTitleText: { fontSize: 12.5, color: c.text, fontWeight: "600", lineHeight: 16 },
+    primaryBtnText: { color: "#FFFFFF", fontWeight: "700", fontSize: 16 },
     sheetBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "flex-end" },
     sheet: {
-      backgroundColor: c.bg,
-      borderTopLeftRadius: 20,
-      borderTopRightRadius: 20,
+      backgroundColor: c.surface,
+      borderTopLeftRadius: 24,
+      borderTopRightRadius: 24,
       paddingHorizontal: 16,
       paddingTop: 16,
       paddingBottom: 24,
       gap: 10,
     },
-    sheetTitle: { fontSize: 16, fontWeight: "800", color: c.text },
+    sheetTitle: {
+      fontFamily: fonts.heading,
+      fontSize: 20,
+      letterSpacing: -0.3,
+      paddingHorizontal: 10,
+      color: c.text,
+    },
     sheetList: { maxHeight: 280 },
     sheetRow: {
       flexDirection: "row",
@@ -804,102 +816,32 @@ function createStyles(c: ThemeColors) {
     sheetNewRow: { flexDirection: "row", gap: 8 },
     sheetInput: {
       flex: 1,
-      backgroundColor: c.surface,
-      borderColor: c.border,
-      borderWidth: 1,
-      borderRadius: 12,
-      paddingHorizontal: 12,
-      paddingVertical: 10,
-      fontSize: 14,
+      backgroundColor: c.surfaceAlt,
+      borderRadius: 22,
+      paddingHorizontal: 16,
+      paddingVertical: 11,
+      fontSize: 15,
       color: c.text,
     },
     sheetCreateBtn: {
-      backgroundColor: c.accent,
-      borderRadius: 12,
-      paddingHorizontal: 18,
+      backgroundColor: c.accentFill,
+      borderRadius: 22,
+      paddingHorizontal: 20,
       alignItems: "center",
       justifyContent: "center",
     },
-    sheetCreateText: { color: c.onAccent, fontWeight: "800", fontSize: 14 },
-    levelHint: { fontSize: 12.5, color: c.dim, lineHeight: 17, marginTop: -6 },
-    // shown only when the server pipeline marked the item failed
-    retryCard: {
-      backgroundColor: c.surface,
-      borderRadius: 16,
-      borderWidth: 1,
-      borderColor: c.border,
-      padding: 14,
-      gap: 8,
-    },
-    retryTitle: { fontSize: 14, fontWeight: "800", color: c.danger },
-    retryHint: { fontSize: 12.5, color: c.dim, lineHeight: 18 },
-    retryBtn: {
-      alignSelf: "flex-start",
-      backgroundColor: c.accent,
-      borderRadius: 12,
-      paddingHorizontal: 16,
-      paddingVertical: 10,
-      marginTop: 2,
-    },
-    retryBtnText: { color: c.onAccent, fontWeight: "700", fontSize: 14 },
-    noteCard: { backgroundColor: c.surface, borderRadius: 16, padding: 14 },
-    noteText: { fontSize: 15, color: c.text, lineHeight: 22 },
-    buttonRow: { flexDirection: "row", gap: 10, marginTop: 2 },
-    primaryBtn: {
-      flex: 1,
-      backgroundColor: c.accent,
-      borderRadius: 14,
-      paddingVertical: 13,
-      alignItems: "center",
-    },
-    primaryBtnText: { color: "#FFFFFF", fontWeight: "700", fontSize: 15 },
-    secondaryBtn: {
-      width: 48,
-      borderRadius: 14,
-      backgroundColor: c.surface,
-      borderWidth: 1,
-      borderColor: c.border,
-      alignItems: "center",
-      justifyContent: "center",
-    },
-    secondaryBtnText: { fontSize: 18, color: c.text, fontWeight: "600" },
-    metaCard: { backgroundColor: c.surface, borderRadius: 16, overflow: "hidden" },
-    metaRow: {
-      paddingHorizontal: 14,
-      paddingVertical: 11,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: c.border,
-      flexDirection: "row",
-      gap: 12,
-    },
-    metaLabel: { width: 92, fontSize: 13, color: c.dim, fontWeight: "600" },
-    metaValue: { flex: 1, fontSize: 13.5, color: c.text, lineHeight: 19 },
-    metaLink: { color: c.accent },
-    rawHeader: { paddingHorizontal: 14, paddingTop: 12, paddingBottom: 4, gap: 2 },
-    rawTitle: { fontSize: 12, fontWeight: "700", color: c.dim, textTransform: "uppercase" },
-    rawHint: { fontSize: 11.5, color: c.dim },
-    rawRow: {
-      paddingHorizontal: 14,
-      paddingVertical: 8,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: c.border,
-      flexDirection: "row",
-      gap: 12,
-      alignItems: "flex-start",
-    },
-    rawKey: { width: 110, fontSize: 11.5, color: c.dim, fontWeight: "600", paddingTop: 1 },
-    rawValue: { flex: 1, fontSize: 12, color: c.text, lineHeight: 17 },
+    sheetCreateText: { color: "#FFFFFF", fontWeight: "700", fontSize: 15 },
     snackbar: {
       position: "absolute",
-      bottom: 24,
+      bottom: 104,
       alignSelf: "center",
       backgroundColor: c.text,
       borderRadius: 999,
       paddingHorizontal: 18,
       paddingVertical: 10,
-      elevation: 4,
+      boxShadow: "0 4px 14px rgba(0,0,0,0.25)",
     },
-    snackbarText: { color: c.bg, fontWeight: "600", fontSize: 13 },
-    dim: { color: c.dim, padding: 24 },
+    snackbarText: { color: c.bg, fontWeight: "600", fontSize: 13.5 },
+    dim: { color: c.dim, padding: 24, fontSize: 15 },
   });
 }

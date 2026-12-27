@@ -1,3 +1,6 @@
+import { BricolageGrotesque_600SemiBold } from "@expo-google-fonts/bricolage-grotesque/600SemiBold";
+import { BricolageGrotesque_800ExtraBold } from "@expo-google-fonts/bricolage-grotesque/800ExtraBold";
+import { useFonts } from "expo-font";
 import { Stack, ThemeProvider } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { StyleSheet, Text, View, useColorScheme } from "react-native";
@@ -12,6 +15,10 @@ import { theme } from "@/lib/theme";
 export default function RootLayout() {
   const colorScheme = useColorScheme();
   const c = colorScheme === "dark" ? theme.dark : theme.light;
+  // Phones have these embedded by the expo-font plugin; this covers web and dev
+  // clients built before it. Never gate rendering on it — a failed font load
+  // must fall back to the system face, not to a blank app.
+  useFonts({ BricolageGrotesque_600SemiBold, BricolageGrotesque_800ExtraBold });
   return (
     <ThemeProvider
       value={{

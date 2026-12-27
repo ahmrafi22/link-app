@@ -9,7 +9,8 @@ import { domainOf, useVault, type VaultItem } from "@/lib/store";
 import { useTheme, type ThemeColors } from "@/lib/theme";
 
 /**
- * Hidden diagnostics for on-device extraction: long-press the "Vault" title.
+ * Hidden diagnostics for on-device extraction: long-press the "Library" title,
+ * or open it from Settings.
  * Shows a network probe (does a known-good fetch work from inside the app?)
  * and a per-link report so "thumbnails not showing" can be pinned to a cause:
  * fetches failing on-device, sites refusing (url_only), or images existing

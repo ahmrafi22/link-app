@@ -1,3 +1,4 @@
+import Ionicons, { type IoniconsIconName } from "@react-native-vector-icons/ionicons";
 import { router } from "expo-router";
 import React, { memo, useEffect, useState } from "react";
 import {
@@ -7,11 +8,13 @@ import {
   Text,
   View,
   type AccessibilityRole,
+  type StyleProp,
+  type ViewStyle,
 } from "react-native";
 import Animated from "react-native-reanimated";
 
 import { domainOf, itemDisplayTitle, type VaultItem } from "@/lib/store";
-import { platformTile, type ThemeColors } from "@/lib/theme";
+import { fonts, isKnownPlatform, platformTile, STAR, type ThemeColors } from "@/lib/theme";
 
 /**
  * Press feedback — the recipe: a near-imperceptible 120ms scale to ~3%, the
@@ -19,7 +22,7 @@ import { platformTile, type ThemeColors } from "@/lib/theme";
  * transition), not a spring — bounce belongs to gestures that carry momentum.
  * Runs on the UI thread via Reanimated's CSS transitions (New Architecture).
  */
-const pressStyles = StyleSheet.create({
+export const pressStyles = StyleSheet.create({
   pressable: {
     transform: [{ scale: 1 }],
     // CSS-transition styles are supported at runtime on the New Architecture
@@ -37,13 +40,13 @@ export function PressableScale({
   onLongPress,
   style,
   children,
-  accessibilityRole,
+  accessibilityRole = "button",
   accessibilityLabel,
   pressedScale = 0.97,
 }: {
   onPress?: () => void;
   onLongPress?: () => void;
-  style?: Record<string, unknown>;
+  style?: StyleProp<ViewStyle>;
   children: React.ReactNode;
   accessibilityRole?: AccessibilityRole;
   accessibilityLabel?: string;
@@ -73,11 +76,49 @@ export function PressableScale({
   );
 }
 
+/** Round icon-only button used in every header. */
+export function IconButton({
+  icon,
+  onPress,
+  label,
+  color,
+  background,
+  dot,
+  size = 42,
+}: {
+  icon: IoniconsIconName;
+  onPress: () => void;
+  label: string;
+  color: string;
+  background?: string;
+  /** Small marker in the corner: something behind this button needs a look. */
+  dot?: string;
+  size?: number;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={6}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={({ pressed }) => [
+        local.iconButton,
+        { width: size, height: size, borderRadius: size / 2 },
+        background ? { backgroundColor: background } : null,
+        pressed && { opacity: 0.6 },
+      ]}
+    >
+      <Ionicons name={icon} size={21} color={color} />
+      {dot ? <View style={[local.dot, { backgroundColor: dot }]} /> : null}
+    </Pressable>
+  );
+}
+
 /** Relative-time label shared by every item surface. */
 export function formatWhen(iso: string): string {
-  const then = new Date(iso).getTime();
-  if (Number.isNaN(then)) return "";
-  const min = Math.floor((Date.now() - then) / 60000);
+  const then = new Date(iso);
+  if (Number.isNaN(then.getTime())) return "";
+  const min = Math.floor((Date.now() - then.getTime()) / 60000);
   if (min < 1) return "just now";
   if (min < 60) return `${min}m ago`;
   const h = Math.floor(min / 60);
@@ -85,77 +126,47 @@ export function formatWhen(iso: string): string {
   const d = Math.floor(h / 24);
   if (d === 1) return "yesterday";
   if (d < 7) return `${d}d ago`;
-  return new Date(then).toLocaleDateString();
+  if (d < 35) return `${Math.floor(d / 7)}w ago`;
+  const sameYear = then.getFullYear() === new Date().getFullYear();
+  return then.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    ...(sameYear ? {} : { year: "numeric" }),
+  });
+}
+
+/** Where a save came from, in the words a person would use. */
+export function sourceLabel(item: VaultItem): string {
+  if (item.kind === "text") return "Note";
+  if (isKnownPlatform(item.platform)) return platformTile(item.platform, "link").label;
+  return item.siteName ?? domainOf(item) ?? "Website";
+}
+
+/** Platform mark, source, and age — the only metadata a card carries. */
+export function SourceLine({ item, styles }: { item: VaultItem; styles: CardStyles }) {
+  return (
+    <View style={styles.source}>
+      <Ionicons
+        name={platformTile(item.platform, item.kind).icon}
+        size={12}
+        color={styles.sourceText.color}
+      />
+      <Text style={styles.sourceText} numberOfLines={1}>
+        {sourceLabel(item)} · {formatWhen(item.lastSeenAt || item.createdAt)}
+      </Text>
+    </View>
+  );
 }
 
 /** Styles shared by all item surfaces (home search, folder grid, canvas). */
 export function createCardStyles(c: ThemeColors) {
   return StyleSheet.create({
-    masonry: { flexDirection: "row", gap: 12 },
-    masonryCol: { flex: 1, gap: 12 },
-    card: {
-      backgroundColor: c.surface,
-      borderRadius: 20,
-      overflow: "hidden",
-    },
-    tile: {
-      height: 92,
-      alignItems: "center",
-      justifyContent: "center",
-      overflow: "hidden",
-    },
-    tileFlex: {
-      alignItems: "center",
-      justifyContent: "center",
-      overflow: "hidden",
-      width: "100%",
-    },
-    tileImage: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
-    tileGlyph: { fontSize: 32, fontWeight: "800", color: "#FFFFFF", opacity: 0.92 },
-    tileGlyphSmall: { fontSize: 24 },
-    badge: {
-      position: "absolute",
-      top: 8,
-      right: 8,
-      backgroundColor: "rgba(0,0,0,0.55)",
-      borderRadius: 999,
-      minWidth: 26,
-      height: 20,
-      paddingHorizontal: 7,
-      alignItems: "center",
-      justifyContent: "center",
-    },
-    badgeText: { color: "#FFFFFF", fontSize: 11, fontWeight: "700", lineHeight: 13 },
-    favBadge: {
-      position: "absolute",
-      top: 8,
-      left: 8,
-      backgroundColor: "rgba(0,0,0,0.55)",
-      borderRadius: 999,
-      minWidth: 22,
-      height: 22,
-      paddingHorizontal: 4,
-      alignItems: "center",
-      justifyContent: "center",
-    },
-    favBadgeText: { color: "#F5B83D", fontSize: 12, lineHeight: 14 },
-    pendingBadge: {
-      position: "absolute",
-      bottom: 8,
-      left: 8,
-      backgroundColor: "rgba(0,0,0,0.45)",
-      borderRadius: 999,
-      minWidth: 22,
-      height: 19,
-      paddingHorizontal: 7,
-      alignItems: "center",
-      justifyContent: "center",
-    },
-    pendingBadgeText: { color: "#FFFFFF", fontSize: 12, fontWeight: "700", lineHeight: 14 },
-    cardBody: { padding: 12, gap: 5 },
+    masonry: { flexDirection: "row", gap: 14 },
+    masonryCol: { flex: 1, gap: 22 },
+    cardBody: { paddingTop: 9, paddingHorizontal: 2, gap: 4 },
     cardTitle: { fontSize: 14.5, fontWeight: "600", color: c.text, lineHeight: 19 },
-    cardDetail: { fontSize: 12, color: c.dim },
-    cardWhen: { fontSize: 11, color: c.dim, marginTop: 2 },
+    source: { flexDirection: "row", alignItems: "center", gap: 5 },
+    sourceText: { flexShrink: 1, fontSize: 12, color: c.dim },
   });
 }
 
@@ -165,34 +176,19 @@ export type CardStyles = ReturnType<typeof createCardStyles>;
  * the image header — doing it on every card mount is wasted work). */
 const ratioCache = new Map<string, number>();
 
-/** Tile with the captured thumbnail at its natural shape; colored glyph otherwise. */
-export const CardTile = memo(function CardTile({
-  item,
-  styles,
-}: {
-  item: VaultItem;
-  styles: CardStyles;
-}) {
-  const [broken, setBroken] = useState(false);
-  const [ratio, setRatio] = useState<number | null>(() => {
-    const cached = item.thumbnailUrl ? ratioCache.get(item.thumbnailUrl) : undefined;
-    return cached ?? null;
-  });
-  const tile = platformTile(item.platform, item.kind);
-  const showImage = !!item.thumbnailUrl && !broken;
-
+/** width / height of a remote image once known; null until then. */
+export function useImageRatio(url: string | null): number | null {
+  // keyed by url, so a recycled component never shows the previous ratio
+  const [measured, setMeasured] = useState<{ url: string; ratio: number } | null>(null);
   useEffect(() => {
-    setBroken(false);
-    const cached = item.thumbnailUrl ? ratioCache.get(item.thumbnailUrl) : undefined;
-    setRatio(cached ?? null);
-    if (!item.thumbnailUrl || cached != null) return;
+    if (!url || ratioCache.has(url)) return;
     let alive = true;
     Image.getSize(
-      item.thumbnailUrl,
+      url,
       (w, h) => {
-        if (alive && w > 0 && h > 0) {
-          ratioCache.set(item.thumbnailUrl!, w / h);
-          setRatio(w / h);
+        if (w > 0 && h > 0) {
+          ratioCache.set(url, w / h);
+          if (alive) setMeasured({ url, ratio: w / h });
         }
       },
       () => {}
@@ -200,100 +196,128 @@ export const CardTile = memo(function CardTile({
     return () => {
       alive = false;
     };
-  }, [item.thumbnailUrl]);
+  }, [url]);
+  if (!url) return null;
+  return ratioCache.get(url) ?? (measured?.url === url ? measured.ratio : null);
+}
 
-  if (!showImage) {
-    return (
-      <View style={[styles.tile, { backgroundColor: tile.bg }]}>
-        <Text style={[styles.tileGlyph, tile.glyph.length > 1 && styles.tileGlyphSmall]}>
-          {tile.glyph}
-        </Text>
-        <TileBadges item={item} styles={styles} />
-      </View>
-    );
-  }
+/**
+ * The face of a save. With a picture, the picture; without one, its title set
+ * on the platform's color like a book cover — so nothing in the library ever
+ * looks like a failed thumbnail. Fills whatever box the parent gives it.
+ */
+export const Cover = memo(function Cover({
+  item,
+  size = "md",
+  style,
+}: {
+  item: VaultItem;
+  /** sm = mark only (too small for type) · print = board · md = card · lg = detail. */
+  size?: "sm" | "print" | "md" | "lg";
+  style?: StyleProp<ViewStyle>;
+}) {
+  const [brokenUrl, setBrokenUrl] = useState<string | null>(null);
+  const tile = platformTile(item.platform, item.kind);
+  const showImage = !!item.thumbnailUrl && brokenUrl !== item.thumbnailUrl;
+  const title = itemDisplayTitle(item);
 
-  // vertical images get a tall tile (clamped so extreme reels don't take over)
-  const tileStyle =
-    ratio != null
-      ? [styles.tileFlex, { aspectRatio: Math.min(Math.max(ratio, 0.75), 2.4) }]
-      : styles.tile;
+  // neutral behind a photo: a colored backing shows as a fringe on rounded corners
+  const backing = showImage ? "#80808040" : tile.bg;
 
   return (
-    <View style={tileStyle}>
-      <Image
-        source={{ uri: item.thumbnailUrl! }}
-        style={styles.tileImage}
-        resizeMode="cover"
-        onError={() => setBroken(true)}
-      />
-      <TileBadges item={item} styles={styles} />
+    <View style={[local.cover, { backgroundColor: backing }, style]}>
+      {showImage ? (
+        <Image
+          source={{ uri: item.thumbnailUrl! }}
+          style={local.fill}
+          resizeMode="cover"
+          onError={() => setBrokenUrl(item.thumbnailUrl)}
+        />
+      ) : size === "sm" ? (
+        <View style={local.coverMark}>
+          <Ionicons name={tile.icon} size={24} color="#FFFFFF" />
+        </View>
+      ) : (
+        <View
+          style={[
+            local.coverType,
+            size === "lg" && local.coverTypeLg,
+            size === "print" && local.coverTypePrint,
+          ]}
+        >
+          <Ionicons
+            name={tile.icon}
+            size={size === "lg" ? 26 : size === "print" ? 15 : 18}
+            color="rgba(255,255,255,0.85)"
+          />
+          <Text
+            style={[
+              local.coverTitle,
+              size === "lg" && (isLongTitle(title) ? local.coverTitleLong : local.coverTitleLg),
+              size === "print" && local.coverTitlePrint,
+            ]}
+            // the detail cover is the only place a long title is shown in full
+            numberOfLines={size === "lg" ? undefined : 5}
+          >
+            {title}
+          </Text>
+        </View>
+      )}
+      {item.favorite && (size === "md" || size === "print") && (
+        <View style={local.star}>
+          <Ionicons name="star" size={12} color={STAR} />
+        </View>
+      )}
     </View>
   );
 });
 
-function TileBadges({ item, styles }: { item: VaultItem; styles: CardStyles }) {
-  return (
-    <>
-      {item.kind === "link" && !item.enrichmentLevel && (
-        <View style={styles.pendingBadge}>
-          <Text style={styles.pendingBadgeText}>…</Text>
-        </View>
-      )}
-      {item.favorite && (
-        <View style={styles.favBadge}>
-          <Text style={styles.favBadgeText}>★</Text>
-        </View>
-      )}
-      {item.seenCount > 1 && (
-        <View style={styles.badge}>
-          <Text style={styles.badgeText}>×{item.seenCount}</Text>
-        </View>
-      )}
-    </>
-  );
+/** A post's text often arrives as its title; that needs reading, not display, size. */
+export function isLongTitle(title: string): boolean {
+  return title.length > 80;
+}
+
+/** Whether a save's cover already spells out its title (no picture to show). */
+export function hasPicture(item: VaultItem): boolean {
+  return !!item.thumbnailUrl;
 }
 
 export function ItemCard({
   item,
   styles,
+  coverStyle,
   onPress,
   onLongPress,
 }: {
   item: VaultItem;
   styles: CardStyles;
+  /** Fixed cover box (shelves); omitted, the cover takes the image's shape. */
+  coverStyle?: StyleProp<ViewStyle>;
   onPress: () => void;
   onLongPress?: () => void;
 }) {
-  const domain = domainOf(item);
+  const ratio = useImageRatio(coverStyle ? null : item.thumbnailUrl);
+  const picture = hasPicture(item);
+  // tall images get a tall cover, clamped so an extreme reel can't take over
+  const shape: ViewStyle = picture
+    ? { aspectRatio: Math.min(Math.max(ratio ?? 1.25, 0.72), 1.9) }
+    : { minHeight: 168 };
   return (
-    <Pressable
-      style={({ pressed }) => [styles.card, pressed && { opacity: 0.8 }]}
+    <PressableScale
       onPress={onPress}
       onLongPress={onLongPress}
-      accessibilityRole={item.url ? "link" : "button"}
+      accessibilityLabel={itemDisplayTitle(item)}
     >
-      <CardTile item={item} styles={styles} />
+      <Cover item={item} style={[local.cardCover, coverStyle ?? shape]} />
       <View style={styles.cardBody}>
-        <Text style={styles.cardTitle} numberOfLines={2}>
-          {itemDisplayTitle(item)}
-        </Text>
-        {item.description ? (
-          <Text style={styles.cardDetail} numberOfLines={2}>
-            {item.description}
+        {picture && (
+          <Text style={styles.cardTitle} numberOfLines={2}>
+            {itemDisplayTitle(item)}
           </Text>
-        ) : item.url ? (
-          <Text style={styles.cardDetail} numberOfLines={1}>
-            {domain ?? item.url}
-          </Text>
-        ) : item.rawText ? (
-          <Text style={styles.cardDetail} numberOfLines={2}>
-            {item.rawText}
-          </Text>
-        ) : null}
-        <Text style={styles.cardWhen}>{formatWhen(item.lastSeenAt || item.createdAt)}</Text>
+        )}
+        <SourceLine item={item} styles={styles} />
       </View>
-    </Pressable>
+    </PressableScale>
   );
 }
 
@@ -328,4 +352,41 @@ export const MasonryGrid = memo(function MasonryGrid({
       ))}
     </View>
   );
+});
+
+const local = StyleSheet.create({
+  fill: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
+  iconButton: {
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  dot: { position: "absolute", top: 9, right: 9, width: 8, height: 8, borderRadius: 4 },
+  cover: { overflow: "hidden" },
+  cardCover: { borderRadius: 16 },
+  coverMark: { flex: 1, alignItems: "center", justifyContent: "center" },
+  // grows from its text, so a cover with only a minHeight never clips a title
+  coverType: { flexGrow: 1, justifyContent: "space-between", padding: 13, gap: 10 },
+  coverTypeLg: { padding: 22, gap: 28 },
+  coverTypePrint: { padding: 10, gap: 8 },
+  coverTitle: {
+    fontFamily: fonts.heading,
+    fontSize: 16.5,
+    lineHeight: 20,
+    letterSpacing: -0.2,
+    color: "#FFFFFF",
+  },
+  coverTitleLg: { fontFamily: fonts.display, fontSize: 32, lineHeight: 36, letterSpacing: -0.6 },
+  coverTitleLong: { fontSize: 22, lineHeight: 29, letterSpacing: -0.3 },
+  coverTitlePrint: { fontSize: 13, lineHeight: 16, letterSpacing: 0 },
+  star: {
+    position: "absolute",
+    top: 9,
+    right: 9,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: "rgba(0,0,0,0.6)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
 });

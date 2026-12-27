@@ -311,10 +311,23 @@ export function removeItem(items: VaultItem[], id: string): VaultItem[] {
   return items.filter((i) => i.id !== id);
 }
 
+/** These sites put opaque ids in their URLs, so the last path segment is noise. */
+const UNTITLED_LABEL: Record<string, string> = {
+  x: "Post on X",
+  instagram: "Instagram post",
+  facebook: "Facebook post",
+  threads: "Threads post",
+  youtube: "YouTube video",
+  tiktok: "TikTok video",
+  pinterest: "Pinterest pin",
+  linkedin: "LinkedIn post",
+};
+
 export function itemDisplayTitle(item: VaultItem): string {
   if (item.title) return item.title;
   const caption = item.rawText?.split("\n").find((l) => l.trim() && l.trim() !== item.url);
   if (caption) return caption.trim();
+  if (item.platform && UNTITLED_LABEL[item.platform]) return UNTITLED_LABEL[item.platform];
   if (item.url) {
     try {
       const u = new URL(item.url);

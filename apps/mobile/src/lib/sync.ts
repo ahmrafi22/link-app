@@ -305,6 +305,6 @@ export async function syncVault(
     };
   }
 
-  // pull failed — uploads (if any) still landed; keep them
-  return { next: working, uploaded: uploadPatches.size, pulled: 0, deleted, failed };
+  // pull failed — uploads (if any) still landed; keep them, and count the pull
+  return { next: working, uploaded: uploadPatches.size, pulled: 0, deleted, failed: failed + 1 };
 }

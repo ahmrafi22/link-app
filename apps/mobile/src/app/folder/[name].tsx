@@ -11,21 +11,26 @@ import { scheduleOnRN } from "react-native-worklets";
 import * as Haptics from "expo-haptics";
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Image,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
   View,
-  type ImageStyle,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import { createCardStyles, formatWhen, MasonryGrid, PressableScale, type CardStyles } from "@/components/cards";
+import {
+  Cover,
+  createCardStyles,
+  hasPicture,
+  IconButton,
+  MasonryGrid,
+  PressableScale,
+  type CardStyles,
+} from "@/components/cards";
 import { folderLabel, itemsInFolder } from "@/lib/folders";
 import { itemDisplayTitle, useVault, type VaultItem } from "@/lib/store";
-import { platformTile, useTheme, type ThemeColors } from "@/lib/theme";
+import { fonts, useTheme, type ThemeColors } from "@/lib/theme";
 
 /**
  * Folder view — "Gallery" style. Default is an infinite canvas: items are
@@ -36,7 +41,7 @@ import { platformTile, useTheme, type ThemeColors } from "@/lib/theme";
 
 const CELL_W = 168;
 const CELL_H = 196;
-const COLS = 5;
+const MAX_COLS = 5;
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 3;
 
@@ -46,6 +51,11 @@ const MAX_ZOOM = 3;
 const ENTRANCE_ITEMS = 10;
 const ENTRANCE_PLAYED = new Set<string>();
 const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
+
+/** A small folder makes a small, roughly square board, not one long row. */
+function boardCols(count: number): number {
+  return Math.min(MAX_COLS, Math.max(2, Math.ceil(Math.sqrt(count))));
+}
 
 function clampZoom(z: number): number {
   return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(z * 20) / 20));
@@ -75,8 +85,6 @@ export default function FolderScreen() {
   const folderItems = useMemo(() => itemsInFolder(items, key), [items, key]);
   const [view, setView] = useState<"canvas" | "grid">("canvas");
 
-  const noun = key === "note" ? "notes" : "items";
-
   const openItem = useCallback((item: VaultItem) => {
     router.push(`/item/${item.id}`);
   }, []);
@@ -84,40 +92,25 @@ export default function FolderScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
       <View style={styles.topBar}>
-        <Pressable onPress={() => router.back()} hitSlop={12} accessibilityRole="button">
-          <Text style={styles.back}>‹</Text>
-        </Pressable>
-        <View style={styles.titleWrap}>
-          <Text style={styles.title}>{folderLabel(key)}</Text>
-          <Text style={styles.subtitle}>
-            {loaded ? `${folderItems.length} ${noun}` : ""}
-          </Text>
-        </View>
-        <View style={styles.seg}>
-          <Pressable
-            style={[styles.segBtn, view === "canvas" && styles.segBtnActive]}
-            onPress={() => setView("canvas")}
-            accessibilityRole="button"
-            accessibilityState={{ selected: view === "canvas" }}
-          >
-            <Text style={[styles.segText, view === "canvas" && styles.segTextActive]}>✦</Text>
-          </Pressable>
-          <Pressable
-            style={[styles.segBtn, view === "grid" && styles.segBtnActive]}
-            onPress={() => setView("grid")}
-            accessibilityRole="button"
-            accessibilityState={{ selected: view === "grid" }}
-          >
-            <Text style={[styles.segText, view === "grid" && styles.segTextActive]}>▦</Text>
-          </Pressable>
-        </View>
+        <IconButton icon="chevron-back" label="Back" color={c.text} onPress={() => router.back()} />
+        <Text style={styles.title} numberOfLines={1}>
+          {folderLabel(key)}
+          {loaded && folderItems.length > 0 ? (
+            <Text style={styles.count}>{`  ${folderItems.length}`}</Text>
+          ) : null}
+        </Text>
+        {/* one button that names where it goes, instead of a two-part switch */}
+        <IconButton
+          icon={view === "canvas" ? "grid-outline" : "albums-outline"}
+          label={view === "canvas" ? "Show as grid" : "Show as board"}
+          color={c.text}
+          onPress={() => setView(view === "canvas" ? "grid" : "canvas")}
+        />
       </View>
 
       {!loaded ? null : folderItems.length === 0 ? (
         <View style={styles.emptyWrap}>
-          <Text style={styles.emptyText}>
-            Nothing here yet — share a link into this folder.
-          </Text>
+          <Text style={styles.emptyText}>Nothing here yet.</Text>
         </View>
       ) : view === "canvas" ? (
         <CanvasBoard items={folderItems} styles={styles} onOpen={openItem} />
@@ -146,14 +139,16 @@ const CanvasCard = memo(function CanvasCard({
   styles,
   onOpen,
   index,
+  cols,
 }: {
   item: VaultItem;
   styles: FolderStyles;
   onOpen: (item: VaultItem) => void;
   index: number;
+  cols: number;
 }) {
-  const col = index % COLS;
-  const row = Math.floor(index / COLS);
+  const col = index % cols;
+  const row = Math.floor(index / cols);
   const h = hashId(item.id);
   const jx = h % 56 - 28;
   const jy = ((h >> 3) % 56) - 28;
@@ -209,6 +204,7 @@ function CanvasBoard({
   onOpen: (item: VaultItem) => void;
 }) {
   const { width: vw, height: vh } = useWindowDimensions();
+  const cols = boardCols(items.length);
   const vRef = useRef<ScrollView>(null);
   const hRef = useRef<ScrollView>(null);
   // the live zoom lives in a shared value — the transform runs on the UI
@@ -247,11 +243,11 @@ function CanvasBoard({
     const first = Math.max(0, Math.floor((vOffsetRef.current - 40 * zoomRef.current) / cellScaled) - 2);
     const visible = Math.ceil(vh / cellScaled) + 1;
     const last = Math.min(
-      Math.max(1, Math.ceil(items.length / COLS)) - 1,
+      Math.max(1, Math.ceil(items.length / cols)) - 1,
       first + visible + 3 // extra rows cover the ±28px placement jitter
     );
     setRowWindow((prev) => (prev[0] === first && prev[1] === last ? prev : [first, last]));
-  }, [items.length, vh]);
+  }, [items.length, vh, cols]);
 
   const onVScroll = useCallback(
     (e: { nativeEvent: { contentOffset: { y: number } } }) => {
@@ -269,8 +265,8 @@ function CanvasBoard({
   const contentCenter = useMemo(() => {
     if (items.length === 0) return null;
     const pts = items.map((item, i) => {
-      const col = i % COLS;
-      const row = Math.floor(i / COLS);
+      const col = i % cols;
+      const row = Math.floor(i / cols);
       const h = hashId(item.id);
       const jx = (h % 56) - 28;
       const jy = ((h >> 3) % 56) - 28;
@@ -281,7 +277,7 @@ function CanvasBoard({
     const minY = Math.min(...pts.map((p) => p.y));
     const maxY = Math.max(...pts.map((p) => p.y)) + 170;
     return { cx: (minX + maxX) / 2, cy: (minY + maxY) / 2 };
-  }, [items]);
+  }, [items, cols]);
 
   const recenter = useCallback(() => {
     if (!contentCenter) return;
@@ -330,8 +326,8 @@ function CanvasBoard({
     transform: [{ scale: zoomSV.get() }],
   }));
 
-  const rows = Math.max(1, Math.ceil(items.length / COLS));
-  const boardW = COLS * CELL_W + 80;
+  const rows = Math.max(1, Math.ceil(items.length / cols));
+  const boardW = cols * CELL_W + 80;
   const boardH = rows * CELL_H + 80;
   const contentW = boardW * zoom;
   const contentH = boardH * zoom;
@@ -340,13 +336,13 @@ function CanvasBoard({
   const visibleIdx = useMemo(() => {
     const out: number[] = [];
     for (let i = 0; i < items.length; i++) {
-      const row = Math.floor(i / COLS);
+      const row = Math.floor(i / cols);
       if (row < rowWindow[0]) continue;
       if (row > rowWindow[1]) break;
       out.push(i);
     }
     return out;
-  }, [items, rowWindow]);
+  }, [items, rowWindow, cols]);
 
   // center on the content once the ScrollViews have laid out (both signals,
   // because scrollTo before layout is a silent no-op)
@@ -377,7 +373,7 @@ function CanvasBoard({
           style={styles.flex}
           showsVerticalScrollIndicator={false}
           scrollEnabled={!pinching}
-          contentContainerStyle={styles.grow}
+          contentContainerStyle={styles.board}
           onScroll={onVScroll}
           scrollEventThrottle={48}
         >
@@ -387,7 +383,7 @@ function CanvasBoard({
             showsHorizontalScrollIndicator={false}
             scrollEnabled={!pinching}
             onContentSizeChange={onInnerContentSize}
-            style={{ height: contentH }}
+            style={{ height: contentH, flexGrow: 0 }}
             contentContainerStyle={{ width: contentW }}
           >
             <Animated.View
@@ -409,6 +405,7 @@ function CanvasBoard({
                     styles={styles}
                     onOpen={onOpen}
                     index={i}
+                    cols={cols}
                   />
                 );
               })}
@@ -420,6 +417,17 @@ function CanvasBoard({
   );
 }
 
+/** Print shapes on the board: a mix, but the same one for a save every time. */
+const PRINTS = [
+  { width: 124, height: 124 },
+  { width: 116, height: 142 },
+  { width: 134, height: 104 },
+];
+
+/**
+ * One print on the board. Kept to picture + title: at this size anything more
+ * is noise, and everything else is one tap away.
+ */
 const CanvasItemCard = memo(function CanvasItemCard({
   item,
   styles,
@@ -427,99 +435,68 @@ const CanvasItemCard = memo(function CanvasItemCard({
   item: VaultItem;
   styles: FolderStyles;
 }) {
-  const tile = platformTile(item.platform, item.kind);
-  const showImage = !!item.thumbnailUrl;
+  const print = PRINTS[(hashId(item.id) >> 9) % PRINTS.length];
+  const picture = hasPicture(item);
   return (
-    <View style={styles.canvasCard}>
-      <View style={[styles.canvasImageWrap, !showImage && { backgroundColor: tile.bg }]}>
-        {showImage ? (
-          <Image
-            source={{ uri: item.thumbnailUrl! }}
-            style={canvasImageStyle}
-            resizeMode="cover"
-          />
-        ) : (
-          <Text style={styles.canvasGlyph}>{tile.glyph}</Text>
-        )}
-        {item.seenCount > 1 && (
-          <View style={styles.badge}>
-            <Text style={styles.badgeText}>×{item.seenCount}</Text>
-          </View>
-        )}
-        {item.favorite && (
-          <View style={styles.favBadge}>
-            <Text style={styles.favBadgeText}>★</Text>
-          </View>
-        )}
-      </View>
-      <View style={styles.canvasBody}>
-        <Text style={styles.canvasTitle} numberOfLines={1}>
+    <View style={[styles.print, { width: print.width }]}>
+      <Cover
+        item={item}
+        size="print"
+        style={[styles.printFace, { height: picture ? print.height : print.height + 26 }]}
+      />
+      {picture && (
+        <Text style={styles.printTitle} numberOfLines={1}>
           {itemDisplayTitle(item)}
         </Text>
-        <Text style={styles.canvasWhen}>{formatWhen(item.lastSeenAt || item.createdAt)}</Text>
-      </View>
+      )}
     </View>
   );
 });
 
-const canvasImageStyle: ImageStyle = { width: "100%", height: "100%" };
-
 function createStyles(c: ThemeColors) {
   return StyleSheet.create({
     flex: { flex: 1 },
-    grow: { flexGrow: 1 },
+    // a board shorter than the screen sits in the middle of it, not at the top
+    board: { flexGrow: 1, justifyContent: "center" },
     safe: { flex: 1, backgroundColor: c.bg },
     topBar: {
       flexDirection: "row",
       alignItems: "center",
-      paddingHorizontal: 16,
+      paddingHorizontal: 10,
       paddingTop: 6,
-      paddingBottom: 10,
-      gap: 8,
+      paddingBottom: 8,
+      gap: 4,
     },
-    back: { fontSize: 34, color: c.text, lineHeight: 38 },
-    titleWrap: { flex: 1, alignItems: "center" },
-    title: { fontSize: 17, fontWeight: "800", color: c.text },
-    subtitle: { fontSize: 12, color: c.dim },
-    seg: {
-      flexDirection: "row",
-      backgroundColor: c.surface,
-      borderRadius: 999,
-      borderWidth: 1,
-      borderColor: c.border,
-      overflow: "hidden",
+    title: {
+      flex: 1,
+      fontFamily: fonts.display,
+      fontSize: 28,
+      lineHeight: 36,
+      letterSpacing: -0.8,
+      color: c.text,
     },
-    segBtn: { width: 40, height: 28, alignItems: "center", justifyContent: "center" },
-    segBtnActive: { backgroundColor: c.pillBg },
-    segText: { fontSize: 14, color: c.dim, fontWeight: "700" },
-    segTextActive: { color: c.onAccent },
+    count: { fontFamily: fonts.heading, fontSize: 18, letterSpacing: 0, color: c.dim },
     emptyWrap: { flex: 1, alignItems: "center", justifyContent: "center", padding: 32 },
     emptyText: { color: c.dim, textAlign: "center", fontSize: 15, lineHeight: 22 },
     gridPad: { paddingHorizontal: 20, paddingBottom: 24, paddingTop: 4 },
     // canvas
-    canvasItem: { position: "absolute", width: 124 },
-    canvasCard: {
-      backgroundColor: c.surface,
+    canvasItem: { position: "absolute" },
+    print: {
+      backgroundColor: "#FFFFFF",
       borderRadius: 12,
-      borderWidth: 1,
-      borderColor: c.border,
       padding: 5,
-      elevation: 3,
-      shadowColor: "#000",
-      shadowOpacity: 0.3,
-      shadowRadius: 6,
-      shadowOffset: { width: 0, height: 3 },
+      boxShadow: "0 4px 12px rgba(0,0,0,0.22)",
     },
-    canvasImageWrap: {
-      height: 88,
-      borderRadius: 8,
-      overflow: "hidden",
-      alignItems: "center",
-      justifyContent: "center",
+    printFace: { borderRadius: 8 },
+    // prints are white paper in both themes, so their ink is fixed too
+    printTitle: {
+      paddingTop: 6,
+      paddingBottom: 3,
+      paddingHorizontal: 3,
+      fontSize: 11.5,
+      lineHeight: 15,
+      fontWeight: "600",
+      color: "#1A1A1E",
     },
-    canvasGlyph: { fontSize: 26, fontWeight: "800", color: "#FFFFFF", opacity: 0.92 },
-    canvasBody: { paddingTop: 5, paddingBottom: 2, paddingHorizontal: 2, gap: 1 },
-    canvasTitle: { fontSize: 11, fontWeight: "600", color: c.text },
-    canvasWhen: { fontSize: 9.5, color: c.dim },
   });
 }

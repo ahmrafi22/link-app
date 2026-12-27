@@ -1,12 +1,11 @@
+import Ionicons from "@react-native-vector-icons/ionicons";
 import * as Clipboard from "expo-clipboard";
-import Constants from "expo-constants";
 import * as WebBrowser from "expo-web-browser";
 import { router, useFocusEffect } from "expo-router";
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Alert,
   AppState,
-  Image,
+  BackHandler,
   InteractionManager,
   KeyboardAvoidingView,
   Linking,
@@ -16,25 +15,74 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Animated, { Easing, FadeInDown, FadeOutDown } from "react-native-reanimated";
 
-// module scope — layout-animation builders rebuilt in render re-fire on every
-// re-render; a toast is uninvited, so it moves quicker and quieter than motion
-// the user asked for, and exits the way it entered (~20% faster)
-const TOAST_ENTER = FadeInDown.duration(300).easing(Easing.bezier(0.23, 1, 0.32, 1));
-const TOAST_EXIT = FadeOutDown.duration(240).easing(Easing.bezier(0.23, 1, 0.32, 1));
-
-import { createCardStyles, MasonryGrid, PressableScale } from "@/components/cards";
+import {
+  Cover,
+  createCardStyles,
+  IconButton,
+  ItemCard,
+  MasonryGrid,
+  PressableScale,
+  SourceLine,
+  type CardStyles,
+} from "@/components/cards";
+import { Pocket } from "@/components/pocket";
+import { ActionSheet, type SheetAction } from "@/components/sheet";
 import { getApiConfig } from "@/lib/api";
 import { pauseBackgroundWork, requestBackgroundWork } from "@/lib/background";
 import { DEMO_URLS } from "@/lib/extract";
-import { folderLabel, foldersFromItems, type Folder, type FolderMode } from "@/lib/folders";
+import {
+  defaultFolderMode,
+  foldersFromItems,
+  loadFolderMode,
+  saveFolderMode,
+  type FolderMode,
+} from "@/lib/folders";
 import { noteItemDeleted } from "@/lib/sync";
 import { itemDisplayTitle, useVault, type VaultItem } from "@/lib/store";
-import { platformTile, useTheme, type ThemeColors } from "@/lib/theme";
+import { fonts, useTheme, type ThemeColors } from "@/lib/theme";
+
+// module scope — layout-animation builders rebuilt in render re-fire on every
+// re-render; a toast is uninvited, so it moves quicker and quieter than motion
+// the user asked for, and exits the way it entered (~20% faster)
+const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
+const TOAST_ENTER = FadeInDown.duration(300).easing(EASE_OUT);
+const TOAST_EXIT = FadeOutDown.duration(240).easing(EASE_OUT);
+
+const PAGE_PAD = 20;
+const POCKET_GAP = 12;
+/** Saves on the "Just saved" shelf. */
+const SHELF_SIZE = 8;
+const LOOK_BACK_AFTER_MS = 7 * 86_400_000;
+const LOOK_BACK_COUNT = 3;
+
+/**
+ * A few older saves, different each day but steady within one, so the library
+ * gives things back instead of only taking them in.
+ */
+function pickLookBack(items: VaultItem[]): VaultItem[] {
+  const now = Date.now();
+  const older = items
+    .slice(SHELF_SIZE)
+    .filter((i) => now - new Date(i.lastSeenAt || i.createdAt).getTime() > LOOK_BACK_AFTER_MS);
+  const day = new Date().toDateString();
+  const rank = (id: string) => {
+    let h = 0;
+    for (const ch of day + id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    // one multiply-xor round, or ids differing in their last letter stay adjacent
+    return Math.imul(h ^ (h >>> 15), 2654435761) >>> 0;
+  };
+  return older
+    .map((item) => ({ item, r: rank(item.id) }))
+    .sort((a, b) => a.r - b.r)
+    .slice(0, LOOK_BACK_COUNT)
+    .map((x) => x.item);
+}
 
 /** Lowercased search fields per item, cached on the item's own object
  * reference — rebuilt only when the item object is replaced by the store. */
@@ -75,9 +123,31 @@ export default function InboxScreen() {
   // every keystroke doesn't re-filter + re-render the whole grid synchronously
   const deferredSearch = useDeferredValue(search);
   const [draft, setDraft] = useState("");
+  const [composing, setComposing] = useState(false);
+  const [menuItem, setMenuItem] = useState<VaultItem | null>(null);
   const [notice, setNotice] = useState<{ id: number; text: string } | null>(null);
   const [syncOn, setSyncOn] = useState(false);
-  const [folderMode, setFolderMode] = useState<FolderMode>("platform");
+  // null until the user picks one — then the library's own default applies
+  const [pickedMode, setPickedMode] = useState<FolderMode | null>(null);
+  const { width: screenW } = useWindowDimensions();
+
+  useEffect(() => {
+    void loadFolderMode().then((m) => m && setPickedMode(m));
+  }, []);
+  const chooseMode = useCallback((mode: FolderMode) => {
+    setPickedMode(mode);
+    saveFolderMode(mode);
+  }, []);
+
+  // hardware back closes the composer before it leaves the app
+  useEffect(() => {
+    if (!composing || Platform.OS === "web") return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      setComposing(false);
+      return true;
+    });
+    return () => sub.remove();
+  }, [composing]);
 
   const flash = useCallback((text: string) => {
     setNotice({ id: Date.now(), text });
@@ -143,11 +213,14 @@ export default function InboxScreen() {
     };
   }, [loaded, runQuietWork]);
 
-  // one folder per platform — or per category, per the mode toggle
+  // one folder per category — or per platform, per the tabs
+  const folderMode = pickedMode ?? defaultFolderMode(items);
   const folders = useMemo(
     () => foldersFromItems(items, folderMode),
     [items, folderMode]
   );
+  const latest = useMemo(() => items.slice(0, SHELF_SIZE), [items]);
+  const lookBack = useMemo(() => pickLookBack(items), [items]);
 
   // while searching, the folder grid is replaced by matching items.
   // Per-item search fields are precomputed (cached per item reference in a
@@ -186,42 +259,65 @@ export default function InboxScreen() {
     [remove, flash]
   );
 
-  const showMenu = useCallback(
-    (item: VaultItem) => {
-      if (Platform.OS === "web") {
-        copyItem(item);
-        return;
+  const menuActions = useMemo<SheetAction[]>(() => {
+    if (!menuItem) return [];
+    const actions: SheetAction[] = [];
+    if (menuItem.url) {
+      actions.push({ icon: "open-outline", label: "Open link", onPress: () => void openLink(menuItem.url!) });
+    }
+    actions.push(
+      {
+        icon: menuItem.favorite ? "star" : "star-outline",
+        label: menuItem.favorite ? "Remove star" : "Star",
+        onPress: () => toggleFavorite(menuItem.id),
+      },
+      {
+        icon: "copy-outline",
+        label: menuItem.url ? "Copy link" : "Copy text",
+        onPress: () => copyItem(menuItem),
+      },
+      {
+        icon: "trash-outline",
+        label: "Delete",
+        destructive: true,
+        onPress: () => confirmDelete(menuItem),
       }
-      const buttons: Array<{
-        text: string;
-        style?: "default" | "cancel" | "destructive";
-        onPress?: () => void;
-      }> = [{ text: "Copy", onPress: () => copyItem(item) }];
-      if (item.url) {
-        buttons.push({ text: "Open", onPress: () => void openLink(item.url!) });
-      }
-      buttons.push({
-        text: "Delete",
-        style: "destructive",
-        onPress: () => confirmDelete(item),
-      });
-      buttons.push({ text: "Cancel", style: "cancel" });
-      Alert.alert(itemDisplayTitle(item), item.url ?? undefined, buttons);
-    },
-    [copyItem, openLink, confirmDelete]
+    );
+    return actions;
+  }, [menuItem, openLink, copyItem, confirmDelete, toggleFavorite]);
+
+  const openItem = useCallback((item: VaultItem) => router.push(`/item/${item.id}`), []);
+  const openFolder = useCallback(
+    (key: string) => router.push({ pathname: "/folder/[name]", params: { name: key } }),
+    []
   );
 
-  const saveDraft = useCallback(() => {
-    const result = add({ text: draft });
-    if (!result) {
-      flash("Type or paste a link first");
+  const saveText = useCallback(
+    (text: string) => {
+      const result = add({ text });
+      if (!result) {
+        flash("Type or paste a link first");
+        return;
+      }
+      setDraft("");
+      setComposing(false);
+      flash(result.duplicate ? "Already in your library" : "Saved");
+      // quiet user cycle — fills the new card without subtitle spam
+      void runQuietWork("user");
+    },
+    [add, flash, runQuietWork]
+  );
+
+  /** A copied link saves in one tap; other text lands in the field to review. */
+  const pasteFromClipboard = useCallback(async () => {
+    const text = (await Clipboard.getStringAsync().catch(() => "")).trim();
+    if (!text) {
+      flash("Nothing copied yet");
       return;
     }
-    setDraft("");
-    flash(result.duplicate ? "Already in your vault" : "Saved to your vault");
-    // quiet user cycle — fills the new card without subtitle spam
-    void runQuietWork("user");
-  }, [add, draft, flash, runQuietWork]);
+    if (/^https?:\/\/\S+$/i.test(text)) saveText(text);
+    else setDraft(text);
+  }, [flash, saveText]);
 
   const addDemoLinks = useCallback(() => {
     for (const url of DEMO_URLS) add({ text: url });
@@ -229,8 +325,9 @@ export default function InboxScreen() {
     void runQuietWork("user");
   }, [add, flash, runQuietWork]);
 
-  const linkCount = items.filter((i) => i.kind === "link").length;
-  const unsyncedCount = items.filter((i) => !i.serverId).length;
+  const waiting = syncOn && items.some((i) => !i.serverId);
+  const columns = screenW >= 700 ? 4 : 2;
+  const pocketW = Math.floor((screenW - PAGE_PAD * 2 - POCKET_GAP * (columns - 1)) / columns);
 
   return (
     <SafeAreaView style={styles.safe} edges={["top", "left", "right", "bottom"]}>
@@ -238,133 +335,193 @@ export default function InboxScreen() {
         style={styles.flex}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
-        <View style={styles.header}>
-          <View style={styles.headerMain}>
-            <Pressable
-              onLongPress={() => router.push("/diagnostics")}
-              delayLongPress={400}
-              accessibilityRole="button"
-              accessibilityLabel="Vault"
-            >
-              <Text style={styles.title}>Vault</Text>
-            </Pressable>
-            <Text style={styles.subtitle}>
-              {loaded
-                ? `${items.length} saved${linkCount !== items.length ? ` · ${linkCount} links` : ""}${
-                    syncOn && unsyncedCount > 0 ? ` · ${unsyncedCount} to sync` : ""
-                  } · v${Constants.expoConfig?.version ?? "?"}`
-                : "Loading…"}
-            </Text>
-          </View>
-          <Pressable
-            style={({ pressed }) => [styles.gearBtn, pressed && { opacity: 0.6 }]}
-            onPress={() => router.push("/settings")}
-            accessibilityRole="button"
-            accessibilityLabel="Settings"
-          >
-            <Text style={styles.gear}>⚙</Text>
-          </Pressable>
-        </View>
-
-        <View style={styles.searchRow}>
-          <TextInput
-            style={styles.input}
-            value={search}
-            onChangeText={setSearch}
-            placeholder="Search everything"
-            placeholderTextColor={c.dim}
-            autoCapitalize="none"
-            autoCorrect={false}
-            returnKeyType="search"
-          />
-        </View>
-
         <ScrollView
           style={styles.flex}
           contentContainerStyle={styles.body}
+          stickyHeaderIndices={STICKY_SEARCH}
           keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
         >
+          <View style={styles.header}>
+            <Pressable
+              onLongPress={() => router.push("/diagnostics")}
+              delayLongPress={400}
+              accessibilityRole="header"
+              style={styles.flex}
+            >
+              <Text style={styles.title}>Library</Text>
+            </Pressable>
+            <IconButton
+              icon="settings-outline"
+              label={waiting ? "Settings, some saves are waiting to sync" : "Settings"}
+              color={c.text}
+              dot={waiting ? c.accent : undefined}
+              onPress={() => router.push("/settings")}
+            />
+          </View>
+
+          <View style={styles.searchRow}>
+            <View style={styles.search}>
+              <Ionicons name="search" size={18} color={c.dim} />
+              <TextInput
+                style={styles.searchInput}
+                value={search}
+                onChangeText={setSearch}
+                placeholder={
+                  items.length > 1 ? `Search ${items.length} saves` : "Search your saves"
+                }
+                placeholderTextColor={c.dim}
+                autoCapitalize="none"
+                autoCorrect={false}
+                returnKeyType="search"
+              />
+              {search ? (
+                <Pressable
+                  onPress={() => setSearch("")}
+                  hitSlop={12}
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear search"
+                >
+                  <Ionicons name="close-circle" size={19} color={c.dim} />
+                </Pressable>
+              ) : null}
+            </View>
+          </View>
+
           {searchResults ? (
-            searchResults.length === 0 ? (
-              <Text style={styles.noResults}>
-                Nothing matches “{search.trim()}”.
-              </Text>
-            ) : (
-              <MasonryGrid items={searchResults} styles={styles} onLongPress={showMenu} />
-            )
+            <View style={styles.pad}>
+              {searchResults.length === 0 ? (
+                <Text style={styles.noResults}>Nothing matches “{search.trim()}”.</Text>
+              ) : (
+                <MasonryGrid items={searchResults} styles={styles} onLongPress={setMenuItem} />
+              )}
+            </View>
           ) : !loaded ? null : items.length === 0 ? (
             <EmptyState styles={styles} onDemo={addDemoLinks} />
           ) : (
-            <View style={styles.folderArea}>
-              <View style={styles.modeSeg}>
-                <Pressable
-                  style={[styles.modeBtn, folderMode === "platform" && styles.modeBtnActive]}
-                  onPress={() => setFolderMode("platform")}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: folderMode === "platform" }}
-                >
-                  <Text
-                    style={[
-                      styles.modeBtnText,
-                      folderMode === "platform" && styles.modeBtnTextActive,
-                    ]}
+            <View style={styles.sections}>
+              <View>
+                <View style={styles.sectionHead}>
+                  <Text style={styles.sectionTitle}>Just saved</Text>
+                  <Pressable
+                    onPress={() => openFolder("all")}
+                    hitSlop={12}
+                    accessibilityRole="button"
+                    accessibilityLabel="See every save"
+                    style={({ pressed }) => [styles.seeAll, pressed && { opacity: 0.6 }]}
                   >
-                    Platforms
-                  </Text>
-                </Pressable>
-                <Pressable
-                  style={[styles.modeBtn, folderMode === "category" && styles.modeBtnActive]}
-                  onPress={() => setFolderMode("category")}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: folderMode === "category" }}
+                    <Text style={styles.seeAllText}>See all</Text>
+                    <Ionicons name="chevron-forward" size={15} color={c.accent} />
+                  </Pressable>
+                </View>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.shelf}
+                  keyboardShouldPersistTaps="handled"
                 >
-                  <Text
-                    style={[
-                      styles.modeBtnText,
-                      folderMode === "category" && styles.modeBtnTextActive,
-                    ]}
-                  >
-                    Categories
-                  </Text>
-                </Pressable>
+                  {latest.map((item) => (
+                    <View key={item.id} style={styles.shelfItem}>
+                      <ItemCard
+                        item={item}
+                        styles={styles}
+                        coverStyle={styles.shelfCover}
+                        onPress={() => openItem(item)}
+                        onLongPress={() => setMenuItem(item)}
+                      />
+                    </View>
+                  ))}
+                </ScrollView>
               </View>
-              <View style={styles.folderWrap}>
-                {folders.map((folder) => (
-                  <FolderCard
-                    key={folder.key}
-                    folder={folder}
+
+              <View style={styles.pad}>
+                <View style={styles.tabs} accessibilityRole="tablist">
+                  <ModeTab
+                    label="Categories"
+                    active={folderMode === "category"}
+                    onPress={() => chooseMode("category")}
                     styles={styles}
-                    onPress={() =>
-                      router.push({ pathname: "/folder/[name]", params: { name: folder.key } })
-                    }
                   />
-                ))}
+                  <ModeTab
+                    label="Platforms"
+                    active={folderMode === "platform"}
+                    onPress={() => chooseMode("platform")}
+                    styles={styles}
+                  />
+                </View>
+                <View style={styles.pockets}>
+                  {folders.map((folder) => (
+                    <Pocket key={folder.key} folder={folder} width={pocketW} onOpen={openFolder} />
+                  ))}
+                </View>
               </View>
+
+              {lookBack.length > 0 && (
+                <View style={styles.pad}>
+                  <Text style={[styles.sectionTitle, styles.lookBackTitle]}>From a while back</Text>
+                  {lookBack.map((item) => (
+                    <LookBackRow
+                      key={item.id}
+                      item={item}
+                      styles={styles}
+                      onPress={() => openItem(item)}
+                      onLongPress={() => setMenuItem(item)}
+                    />
+                  ))}
+                </View>
+              )}
             </View>
           )}
         </ScrollView>
 
-        <View style={styles.captureBar}>
-          <TextInput
-            style={[styles.input, styles.flex]}
-            value={draft}
-            onChangeText={setDraft}
-            placeholder="Paste a link or some text…"
-            placeholderTextColor={c.dim}
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="url"
-            returnKeyType="done"
-            onSubmitEditing={saveDraft}
-          />
-          <Pressable
-            style={({ pressed }) => [styles.saveFab, pressed && { opacity: 0.7 }]}
-            onPress={saveDraft}
-            accessibilityLabel="Save pasted content"
-          >
-            <Text style={styles.saveFabText}>+</Text>
-          </Pressable>
-        </View>
+        {composing ? (
+          // no entrance animation: it hides the field for a frame, and a hidden
+          // field can't take focus. The keyboard's own slide is motion enough.
+          <View style={styles.composer}>
+            <IconButton
+              icon="close"
+              label="Cancel"
+              color={c.dim}
+              onPress={() => setComposing(false)}
+            />
+            <TextInput
+              style={styles.composerInput}
+              value={draft}
+              onChangeText={setDraft}
+              placeholder="Link or note"
+              placeholderTextColor={c.dim}
+              autoFocus
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="done"
+              onSubmitEditing={() => saveText(draft)}
+            />
+            <Pressable
+              style={({ pressed }) => [styles.composerBtn, pressed && { opacity: 0.8 }]}
+              onPress={() => (draft.trim() ? saveText(draft) : void pasteFromClipboard())}
+              accessibilityRole="button"
+            >
+              <Text style={styles.composerBtnText}>{draft.trim() ? "Save" : "Paste"}</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <View style={styles.fabWrap}>
+            <PressableScale
+              onPress={() => setComposing(true)}
+              accessibilityLabel="Add a link or note"
+              pressedScale={0.93}
+              style={styles.fab}
+            >
+              <Ionicons name="add" size={30} color="#FFFFFF" />
+            </PressableScale>
+          </View>
+        )}
+
+        <ActionSheet
+          title={menuItem ? itemDisplayTitle(menuItem) : null}
+          actions={menuActions}
+          onClose={() => setMenuItem(null)}
+        />
 
         {notice && (
           <Animated.View
@@ -381,123 +538,79 @@ export default function InboxScreen() {
   );
 }
 
-function EmptyState({
+/** the search row stays put while the title scrolls away */
+const STICKY_SEARCH = [1];
+
+type HomeStyles = CardStyles & ReturnType<typeof createStyles>;
+
+function ModeTab({
+  label,
+  active,
+  onPress,
   styles,
-  onDemo,
 }: {
-  styles: ReturnType<typeof createStyles>;
-  onDemo: () => void;
+  label: string;
+  active: boolean;
+  onPress: () => void;
+  styles: HomeStyles;
 }) {
   return (
-    <View style={styles.empty}>
-      <Text style={styles.emptyTitle}>Your vault is empty</Text>
-      <Text style={styles.emptyBody}>
-        In any app — X, Instagram, YouTube, your browser — tap Share and choose{" "}
-        <Text style={styles.emptyBold}>Link Vault</Text>. It saves the link with a quick
-        toast and you stay right where you were. You can also paste one below.
-      </Text>
-      <Pressable style={styles.demoBtn} onPress={onDemo} accessibilityRole="button">
-        <Text style={styles.demoBtnText}>Add 3 demo links — see capture in action</Text>
-      </Pressable>
-    </View>
+    <Pressable
+      onPress={onPress}
+      hitSlop={8}
+      accessibilityRole="tab"
+      accessibilityState={{ selected: active }}
+    >
+      <Text style={[styles.sectionTitle, !active && styles.tabIdle]}>{label}</Text>
+    </Pressable>
   );
 }
 
-/**
- * Folder tile, glassmorphism: thumbnails peek out of a frosted pocket,
- * name + count centered below (stamp-album style).
- */
-function FolderCard({
-  folder,
+function LookBackRow({
+  item,
   styles,
   onPress,
+  onLongPress,
 }: {
-  folder: Folder;
-  styles: ReturnType<typeof createStyles>;
+  item: VaultItem;
+  styles: HomeStyles;
   onPress: () => void;
+  onLongPress: () => void;
 }) {
-  const c = useTheme();
-  const isCategory = folder.key.startsWith("cat:");
-  const noun = isCategory || folder.key === "starred" ? "item" : folder.key === "note" ? "note" : "link";
-  const nounPlural =
-    isCategory || folder.key === "starred" ? "items" : folder.key === "note" ? "notes" : "links";
-  const top = folder.items.slice(0, 3);
-  const tile = isCategory
-    ? { glyph: "🏷", bg: c.accent }
-    : platformTile(folder.key === "note" ? "note" : folder.key, "link");
-
-  // fan layouts: thumbnails poke out of the pocket's top edge
-  const placements = [
-    { left: 14, top: 8, rot: -10, z: 1 },
-    { right: 14, top: 8, rot: 10, z: 1 },
-    { left: "50%" as const, marginLeft: -36, top: 10, rot: -2, z: 2 },
-  ];
-  const used =
-    top.length === 1 ? [placements[2]] : top.length === 2 ? [placements[0], placements[1]] : placements;
-
   return (
     <PressableScale
       onPress={onPress}
-      pressedScale={0.94}
-      accessibilityLabel={`${folderLabel(folder.key)} folder, ${folder.items.length} items`}
+      onLongPress={onLongPress}
+      accessibilityLabel={itemDisplayTitle(item)}
+      style={styles.lookBackRow}
     >
-      <View style={styles.folderVisual}>
-        {top.map((item, i) => {
-          const p = used[i];
-          const rot = { transform: [{ rotate: `${p.rot}deg` }] };
-          const pos =
-            p.left != null ? { left: p.left, marginLeft: p.marginLeft } : { right: p.right };
-          return (
-            <View
-              key={item.id}
-              style={[styles.folderThumb, pos as object, rot, { zIndex: p.z, elevation: p.z }]}
-            >
-              {item.thumbnailUrl ? (
-                <Image
-                  source={{ uri: item.thumbnailUrl }}
-                  style={styles.folderThumbImg}
-                  resizeMode="cover"
-                />
-              ) : (
-                <View
-                  style={[
-                    styles.folderThumbImg,
-                    styles.folderThumbGlyph,
-                    { backgroundColor: platformTile(item.platform, item.kind).bg },
-                  ]}
-                >
-                  <Text style={styles.folderThumbGlyphText}>
-                    {platformTile(item.platform, item.kind).glyph}
-                  </Text>
-                </View>
-              )}
-            </View>
-          );
-        })}
-        {top.length === 0 && (
-          <View
-            style={[
-              styles.folderThumb,
-              { left: "50%", marginLeft: -36, top: 10, zIndex: 2, elevation: 2 },
-            ]}
-          >
-            <View style={[styles.folderThumbImg, styles.folderThumbGlyph, { backgroundColor: tile.bg }]}>
-              <Text style={styles.folderThumbGlyphText}>{tile.glyph}</Text>
-            </View>
-          </View>
-        )}
-        {/* frosted pocket — overlaps the thumbnails' lower half */}
-        <View style={styles.glassPocket} pointerEvents="none">
-          <View style={styles.glassHighlight} />
-        </View>
-      </View>
-      <Text style={styles.folderName}>{folderLabel(folder.key)}</Text>
-      <View style={styles.folderCountPill}>
-        <Text style={styles.folderCountText}>
-          {folder.items.length} {folder.items.length === 1 ? noun : nounPlural}
+      <Cover item={item} size="sm" style={styles.lookBackCover} />
+      <View style={styles.lookBackBody}>
+        <Text style={styles.cardTitle} numberOfLines={2}>
+          {itemDisplayTitle(item)}
         </Text>
+        <SourceLine item={item} styles={styles} />
       </View>
     </PressableScale>
+  );
+}
+
+function EmptyState({ styles, onDemo }: { styles: HomeStyles; onDemo: () => void }) {
+  return (
+    <View style={styles.empty}>
+      <Text style={styles.emptyTitle}>Nothing on the shelves yet</Text>
+      <Text style={styles.emptyBody}>
+        In any app, tap Share and pick <Text style={styles.emptyBold}>Link Vault</Text>. The link
+        lands here and you stay where you were. You can also add one with the plus button.
+      </Text>
+      <Pressable
+        style={({ pressed }) => [styles.demoBtn, pressed && { opacity: 0.7 }]}
+        onPress={onDemo}
+        accessibilityRole="button"
+      >
+        <Text style={styles.demoBtnText}>Try it with 3 sample links</Text>
+      </Pressable>
+    </View>
   );
 }
 
@@ -505,175 +618,129 @@ function createStyles(c: ThemeColors) {
   return StyleSheet.create({
     flex: { flex: 1 },
     safe: { flex: 1, backgroundColor: c.bg },
+    // room for the add button below the last row
+    body: { paddingBottom: 96 },
+    pad: { paddingHorizontal: PAGE_PAD },
+    sections: { gap: 34 },
     header: {
-      paddingHorizontal: 20,
-      paddingTop: 12,
-      paddingBottom: 10,
+      paddingLeft: PAGE_PAD,
+      paddingRight: PAGE_PAD - 10,
+      paddingTop: 10,
       flexDirection: "row",
-      alignItems: "flex-start",
-      gap: 10,
-    },
-    headerMain: { flex: 1, gap: 2 },
-    gearBtn: {
-      marginTop: 6,
-      width: 38,
-      height: 38,
-      borderRadius: 999,
       alignItems: "center",
-      justifyContent: "center",
-      backgroundColor: c.surface,
-      borderWidth: 1,
-      borderColor: c.border,
     },
-    gear: { fontSize: 18, color: c.text },
-    title: { fontSize: 32, fontWeight: "800", color: c.text, letterSpacing: -0.8 },
-    subtitle: { fontSize: 13, color: c.dim },
-    body: { paddingHorizontal: 20, paddingBottom: 24, gap: 4 },
-    searchRow: { paddingHorizontal: 20, paddingTop: 2, paddingBottom: 10 },
-    input: {
-      backgroundColor: c.surface,
-      borderColor: c.border,
-      borderWidth: 1,
-      borderRadius: 14,
-      paddingHorizontal: 15,
-      paddingVertical: Platform.OS === "ios" ? 12 : 10,
-      fontSize: 15,
+    title: {
+      fontFamily: fonts.display,
+      fontSize: 42,
+      lineHeight: 50,
+      letterSpacing: -1.4,
       color: c.text,
     },
-    noResults: { color: c.dim, textAlign: "center", marginTop: 24, fontSize: 14 },
-    // platform ↔ category mode switch above the folder grid
-    folderArea: { gap: 12 },
-    modeSeg: {
-      flexDirection: "row",
-      alignSelf: "center",
-      backgroundColor: c.surface,
-      borderRadius: 999,
-      borderWidth: 1,
-      borderColor: c.border,
-      padding: 3,
-      gap: 3,
+    searchRow: {
+      paddingHorizontal: PAGE_PAD,
+      paddingTop: 8,
+      paddingBottom: 14,
+      backgroundColor: c.bg,
     },
-    modeBtn: {
-      width: 118,
-      paddingVertical: 7,
-      borderRadius: 999,
-      alignItems: "center",
-    },
-    modeBtnActive: { backgroundColor: c.pillBg },
-    modeBtnText: { fontSize: 13.5, fontWeight: "700", color: c.dim },
-    modeBtnTextActive: { color: c.onAccent },
-    // folder grid — glassmorphism pockets, no card chrome.
-    // Fixed 47% width: two equal columns every row, never a stretched
-    // odd-last-card (the old flexGrow made single folders go full-width).
-    folderWrap: { flexDirection: "row", flexWrap: "wrap", gap: 14 },
-    folderCard: {
-      width: "47%",
-      alignItems: "center",
-      paddingBottom: 6,
-    },
-    folderVisual: {
-      width: "100%",
-      height: 122,
-      marginBottom: 8,
-    },
-    folderThumb: {
-      position: "absolute",
-      width: 72,
-      height: 58,
-      borderRadius: 9,
-      overflow: "hidden",
-      borderWidth: 2,
-      borderColor: "rgba(255,255,255,0.92)",
-      backgroundColor: c.surfaceAlt,
-    },
-    folderThumbImg: { width: "100%", height: "100%" },
-    folderThumbGlyph: { alignItems: "center", justifyContent: "center" },
-    folderThumbGlyphText: { fontSize: 18, fontWeight: "800", color: "#FFFFFF", opacity: 0.92 },
-    glassPocket: {
-      position: "absolute",
-      left: 0,
-      right: 0,
-      bottom: 0,
-      height: 86,
-      borderRadius: 18,
-      backgroundColor: c.glassFill,
-      borderWidth: 1,
-      borderColor: c.glassBorder,
-      zIndex: 5,
-      elevation: 5,
-      overflow: "hidden",
-    },
-    glassHighlight: {
-      position: "absolute",
-      top: 5,
-      left: 14,
-      right: 14,
-      height: 2,
-      borderRadius: 1,
-      backgroundColor: c.glassHighlight,
-    },
-    folderName: { fontSize: 15.5, fontWeight: "700", color: c.text, textAlign: "center" },
-    folderCountPill: {
-      marginTop: 6,
-      backgroundColor: c.glassFill,
-      borderWidth: 1,
-      borderColor: c.glassBorder,
-      borderRadius: 999,
-      paddingHorizontal: 12,
-      paddingVertical: 3,
-    },
-    folderCountText: { fontSize: 11.5, fontWeight: "700", color: c.dim, textAlign: "center" },
-    // capture bar
-    captureBar: {
+    search: {
       flexDirection: "row",
       alignItems: "center",
       gap: 10,
-      paddingHorizontal: 16,
-      paddingTop: 10,
-      paddingBottom: 12,
-      backgroundColor: c.bg,
-      borderTopWidth: 1,
+      height: 48,
+      paddingHorizontal: 15,
+      borderRadius: 24,
+      backgroundColor: c.surfaceAlt,
+    },
+    searchInput: { flex: 1, height: 48, paddingVertical: 0, fontSize: 15.5, color: c.text },
+    noResults: { color: c.dim, textAlign: "center", marginTop: 24, fontSize: 15 },
+    sectionHead: {
+      flexDirection: "row",
+      alignItems: "baseline",
+      justifyContent: "space-between",
+      paddingHorizontal: PAGE_PAD,
+      marginBottom: 12,
+    },
+    sectionTitle: {
+      fontFamily: fonts.heading,
+      fontSize: 22,
+      lineHeight: 28,
+      letterSpacing: -0.5,
+      color: c.text,
+    },
+    seeAll: { flexDirection: "row", alignItems: "center", gap: 2 },
+    seeAllText: { fontSize: 14, fontWeight: "600", color: c.accent },
+    shelf: { paddingHorizontal: PAGE_PAD, gap: 12 },
+    shelfItem: { width: 152 },
+    shelfCover: { height: 196 },
+    tabs: { flexDirection: "row", gap: 18, marginBottom: 14 },
+    tabIdle: { color: c.dim },
+    pockets: { flexDirection: "row", flexWrap: "wrap", gap: POCKET_GAP },
+    lookBackTitle: { marginBottom: 6 },
+    lookBackRow: { flexDirection: "row", alignItems: "center", gap: 14, paddingVertical: 8 },
+    lookBackCover: { width: 68, height: 68, borderRadius: 14 },
+    lookBackBody: { flex: 1, gap: 4 },
+    // add
+    fabWrap: { position: "absolute", right: PAGE_PAD, bottom: 18 },
+    fab: {
+      width: 60,
+      height: 60,
+      borderRadius: 30,
+      backgroundColor: c.accentFill,
+      alignItems: "center",
+      justifyContent: "center",
+      boxShadow: "0 6px 18px rgba(0,0,0,0.28)",
+    },
+    composer: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+      paddingLeft: 6,
+      paddingRight: 12,
+      paddingVertical: 10,
+      backgroundColor: c.surface,
+      borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: c.border,
     },
-    saveFab: {
-      width: 46,
-      height: 46,
-      borderRadius: 999,
-      backgroundColor: c.pillBg,
+    composerInput: { flex: 1, height: 44, paddingVertical: 0, fontSize: 16, color: c.text },
+    composerBtn: {
+      height: 44,
+      paddingHorizontal: 20,
+      borderRadius: 22,
+      backgroundColor: c.accentFill,
       alignItems: "center",
       justifyContent: "center",
     },
-    saveFabText: { color: c.onAccent, fontSize: 24, fontWeight: "700", marginTop: -2 },
+    composerBtnText: { color: "#FFFFFF", fontWeight: "700", fontSize: 15 },
     // empty + snackbar
-    empty: { flex: 1, padding: 32, justifyContent: "center", gap: 10 },
-    emptyTitle: { fontSize: 20, fontWeight: "700", color: c.text, textAlign: "center" },
-    emptyBody: { fontSize: 15, color: c.dim, textAlign: "center", lineHeight: 22 },
+    empty: { paddingHorizontal: PAGE_PAD, paddingTop: 48, gap: 12 },
+    emptyTitle: {
+      fontFamily: fonts.display,
+      fontSize: 28,
+      lineHeight: 33,
+      letterSpacing: -0.7,
+      color: c.text,
+    },
+    emptyBody: { fontSize: 16, color: c.dim, lineHeight: 24 },
     emptyBold: { fontWeight: "700", color: c.text },
     demoBtn: {
-      alignSelf: "center",
-      backgroundColor: c.surface,
-      borderColor: c.border,
-      borderWidth: 1,
-      borderRadius: 14,
-      paddingHorizontal: 16,
-      paddingVertical: 10,
-      marginTop: 4,
+      alignSelf: "flex-start",
+      backgroundColor: c.surfaceAlt,
+      borderRadius: 22,
+      paddingHorizontal: 18,
+      paddingVertical: 12,
+      marginTop: 6,
     },
-    demoBtnText: { color: c.accent, fontWeight: "700", fontSize: 14 },
+    demoBtnText: { color: c.text, fontWeight: "600", fontSize: 15 },
     snackbar: {
       position: "absolute",
-      bottom: 88,
+      bottom: 92,
       alignSelf: "center",
       backgroundColor: c.text,
       borderRadius: 999,
       paddingHorizontal: 18,
       paddingVertical: 10,
-      shadowColor: "#000",
-      shadowOpacity: 0.25,
-      shadowRadius: 8,
-      shadowOffset: { width: 0, height: 4 },
-      elevation: 4,
+      boxShadow: "0 4px 14px rgba(0,0,0,0.25)",
     },
-    snackbarText: { color: c.bg, fontWeight: "600", fontSize: 13 },
+    snackbarText: { color: c.bg, fontWeight: "600", fontSize: 13.5 },
   });
 }

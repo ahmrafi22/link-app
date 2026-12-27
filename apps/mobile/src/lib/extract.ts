@@ -7,7 +7,7 @@ import { detectPlatform, normalizeUrl, type VaultItem } from "./store";
  * ============================================================================
  * CORE EXTRACTION — the heart of Link Vault. Working on-device since v0.3.1.
  * Read this block before touching anything here, and re-verify with the
- * Diagnostics self-test (hold "Vault" title → Run self-test) before shipping.
+ * Diagnostics self-test (hold "Library" title → Run self-test) before shipping.
  * ============================================================================
  *
  * The phone fetches everything itself — the device-assisted half of the

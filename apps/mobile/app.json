@@ -35,7 +35,17 @@
         }
       ],
       "./plugins/with-android-share-target",
-      "expo-secure-store"
+      "expo-secure-store",
+      "@react-native-vector-icons/ionicons",
+      [
+        "expo-font",
+        {
+          "fonts": [
+            "node_modules/@expo-google-fonts/bricolage-grotesque/800ExtraBold/BricolageGrotesque_800ExtraBold.ttf",
+            "node_modules/@expo-google-fonts/bricolage-grotesque/600SemiBold/BricolageGrotesque_600SemiBold.ttf"
+          ]
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,
