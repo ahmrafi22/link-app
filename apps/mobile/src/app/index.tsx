@@ -6,6 +6,7 @@ import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useSt
 import {
   AppState,
   BackHandler,
+  Image,
   InteractionManager,
   KeyboardAvoidingView,
   Linking,
@@ -15,6 +16,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useColorScheme,
   useWindowDimensions,
   View,
 } from "react-native";
@@ -53,6 +55,12 @@ import { fonts, useTheme, type ThemeColors } from "@/lib/theme";
 const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
 const TOAST_ENTER = FadeInDown.duration(300).easing(EASE_OUT);
 const TOAST_EXIT = FadeOutDown.duration(240).easing(EASE_OUT);
+
+const LOGO = require("@/assets/images/logo.png");
+const AMBIENT = {
+  light: require("@/assets/images/ambient-light.png"),
+  dark: require("@/assets/images/ambient-dark.png"),
+};
 
 const PAGE_PAD = 20;
 const POCKET_GAP = 12;
@@ -110,6 +118,7 @@ function searchableFields(item: VaultItem): string[] {
 
 export default function InboxScreen() {
   const c = useTheme();
+  const scheme = useColorScheme() === "dark" ? "dark" : "light";
   const styles = useMemo(
     () => StyleSheet.create({ ...createCardStyles(c), ...createStyles(c) }),
     [c]
@@ -331,63 +340,66 @@ export default function InboxScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={["top", "left", "right", "bottom"]}>
+      <Image source={AMBIENT[scheme]} style={styles.ambient} resizeMode="stretch" />
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
+        <View style={styles.header}>
+          <Pressable
+            onLongPress={() => router.push("/diagnostics")}
+            delayLongPress={400}
+            accessibilityRole="header"
+            style={styles.flex}
+          >
+            <View style={styles.brand}>
+              <Image source={LOGO} style={styles.logo} />
+              <Text style={styles.title}>Library</Text>
+            </View>
+          </Pressable>
+          <IconButton
+            icon="settings-outline"
+            label={waiting ? "Settings, some saves are waiting to sync" : "Settings"}
+            color={c.text}
+            dot={waiting ? c.accent : undefined}
+            onPress={() => router.push("/settings")}
+          />
+        </View>
+
+        <View style={styles.searchRow}>
+          <View style={styles.search}>
+            <Ionicons name="search" size={18} color={c.dim} />
+            <TextInput
+              style={styles.searchInput}
+              value={search}
+              onChangeText={setSearch}
+              placeholder={
+                items.length > 1 ? `Search ${items.length} saves` : "Search your saves"
+              }
+              placeholderTextColor={c.dim}
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="search"
+            />
+            {search ? (
+              <Pressable
+                onPress={() => setSearch("")}
+                hitSlop={12}
+                accessibilityRole="button"
+                accessibilityLabel="Clear search"
+              >
+                <Ionicons name="close-circle" size={19} color={c.dim} />
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+
         <ScrollView
           style={styles.flex}
           contentContainerStyle={styles.body}
-          stickyHeaderIndices={STICKY_SEARCH}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          <View style={styles.header}>
-            <Pressable
-              onLongPress={() => router.push("/diagnostics")}
-              delayLongPress={400}
-              accessibilityRole="header"
-              style={styles.flex}
-            >
-              <Text style={styles.title}>Library</Text>
-            </Pressable>
-            <IconButton
-              icon="settings-outline"
-              label={waiting ? "Settings, some saves are waiting to sync" : "Settings"}
-              color={c.text}
-              dot={waiting ? c.accent : undefined}
-              onPress={() => router.push("/settings")}
-            />
-          </View>
-
-          <View style={styles.searchRow}>
-            <View style={styles.search}>
-              <Ionicons name="search" size={18} color={c.dim} />
-              <TextInput
-                style={styles.searchInput}
-                value={search}
-                onChangeText={setSearch}
-                placeholder={
-                  items.length > 1 ? `Search ${items.length} saves` : "Search your saves"
-                }
-                placeholderTextColor={c.dim}
-                autoCapitalize="none"
-                autoCorrect={false}
-                returnKeyType="search"
-              />
-              {search ? (
-                <Pressable
-                  onPress={() => setSearch("")}
-                  hitSlop={12}
-                  accessibilityRole="button"
-                  accessibilityLabel="Clear search"
-                >
-                  <Ionicons name="close-circle" size={19} color={c.dim} />
-                </Pressable>
-              ) : null}
-            </View>
-          </View>
-
           {searchResults ? (
             <View style={styles.pad}>
               {searchResults.length === 0 ? (
@@ -538,9 +550,6 @@ export default function InboxScreen() {
   );
 }
 
-/** the search row stays put while the title scrolls away */
-const STICKY_SEARCH = [1];
-
 type HomeStyles = CardStyles & ReturnType<typeof createStyles>;
 
 function ModeTab({
@@ -629,18 +638,20 @@ function createStyles(c: ThemeColors) {
       flexDirection: "row",
       alignItems: "center",
     },
+    ambient: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, width: "100%", height: "100%" },
+    brand: { flexDirection: "row", alignItems: "center", gap: 12 },
+    logo: { width: 40, height: 40, borderRadius: 12 },
     title: {
       fontFamily: fonts.display,
-      fontSize: 42,
-      lineHeight: 50,
-      letterSpacing: -1.4,
+      fontSize: 36,
+      lineHeight: 44,
+      letterSpacing: -1.2,
       color: c.text,
     },
     searchRow: {
       paddingHorizontal: PAGE_PAD,
       paddingTop: 8,
       paddingBottom: 14,
-      backgroundColor: c.bg,
     },
     search: {
       flexDirection: "row",
