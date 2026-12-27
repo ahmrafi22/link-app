@@ -1,25 +1,17 @@
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useCallback, useDeferredValue, useMemo, useState } from "react";
-import {
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
-} from "react-native";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { CanvasBoard } from "@/components/canvas-board";
 import { createCardStyles, IconButton, MasonryGrid } from "@/components/cards";
 import { SearchField } from "@/components/search-field";
 import { folderLabel, itemsInFolder } from "@/lib/folders";
-import { searchItems } from "@/lib/search";
+import { useSimilar } from "@/lib/meaning";
+import { searchVault, whyFound } from "@/lib/search";
 import { useVault, type VaultItem } from "@/lib/store";
 import { fonts, useTheme, type ThemeColors } from "@/lib/theme";
-
-/** Cards the grid adds each time the end comes near. */
-const GRID_PAGE = 40;
+import { usePaged } from "@/lib/use-paged";
 
 /**
  * Folder view. Default is the infinite canvas (components/canvas-board.tsx);
@@ -42,21 +34,23 @@ export default function FolderScreen() {
   // typing stays instant however long a search takes
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
-  const matches = useMemo(
-    () => searchItems(folderItems, deferredQuery, { bestFirst: true }),
+  const found = useMemo(
+    () => searchVault(folderItems, deferredQuery),
     [folderItems, deferredQuery]
   );
-
-  const [gridCount, setGridCount] = useState(GRID_PAGE);
-  const gridItems = useMemo(
-    () => (matches ?? folderItems).slice(0, gridCount),
-    [matches, folderItems, gridCount]
+  const { similar, looking } = useSimilar(folderItems, found);
+  // best first: what has the words, then what is about them; saves that have
+  // only some of the words come last
+  const matches = useMemo(() => {
+    if (!found) return null;
+    if (similar.length === 0) return found.items;
+    return found.exact ? [...found.items, ...similar] : [...similar, ...found.items];
+  }, [found, similar]);
+  const noteOf = useMemo(
+    () => (found ? (item: VaultItem) => whyFound(item, found) : undefined),
+    [found]
   );
-  const onGridScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
-    const left = contentSize.height - contentOffset.y - layoutMeasurement.height;
-    if (left < layoutMeasurement.height * 1.5) setGridCount((n) => n + GRID_PAGE);
-  }, []);
+  const grid = usePaged(matches ?? folderItems, deferredQuery);
 
   const openItem = useCallback((item: VaultItem) => {
     router.push(`/item/${item.id}`);
@@ -87,7 +81,13 @@ export default function FolderScreen() {
             value={query}
             onChange={setQuery}
             placeholder={key === "all" ? "Search every save" : `Search ${folderLabel(key)}`}
-            note={matches ? `${matches.length} found` : undefined}
+            note={
+              matches && found
+                ? matches.length === 0 && looking
+                  ? "Looking…"
+                  : `${matches.length} ${found.exact ? "found" : "close"}`
+                : undefined
+            }
           />
         </View>
       )}
@@ -104,11 +104,11 @@ export default function FolderScreen() {
           contentContainerStyle={styles.gridPad}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
-          onScroll={gridItems.length < (matches ?? folderItems).length ? onGridScroll : undefined}
+          onScroll={grid.onScroll}
           scrollEventThrottle={100}
         >
-          {gridItems.length > 0 ? (
-            <MasonryGrid items={gridItems} styles={styles} />
+          {grid.shown.length > 0 ? (
+            <MasonryGrid items={grid.shown} styles={styles} noteOf={noteOf} />
           ) : (
             <Text style={[styles.emptyText, styles.gridEmpty]}>No matches here</Text>
           )}

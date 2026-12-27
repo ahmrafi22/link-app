@@ -46,10 +46,12 @@ import {
   saveFolderMode,
   type FolderMode,
 } from "@/lib/folders";
-import { searchItems } from "@/lib/search";
+import { useSimilar } from "@/lib/meaning";
+import { searchVault, whyFound, type Found } from "@/lib/search";
 import { noteItemDeleted } from "@/lib/sync";
 import { itemDisplayTitle, useStorageProblem, useVault, type VaultItem } from "@/lib/store";
 import { fonts, useTheme, type ThemeColors } from "@/lib/theme";
+import { usePaged } from "@/lib/use-paged";
 
 // module scope — layout-animation builders rebuilt in render re-fire on every
 // re-render; a toast is uninvited, so it moves quicker and quieter than motion
@@ -70,6 +72,7 @@ const POCKET_GAP = 12;
 const SHELF_SIZE = 8;
 const LOOK_BACK_AFTER_MS = 7 * 86_400_000;
 const LOOK_BACK_COUNT = 3;
+const NONE: VaultItem[] = [];
 
 /**
  * A few older saves, different each day but steady within one, so the library
@@ -211,10 +214,9 @@ export default function InboxScreen() {
   const lookBack = useMemo(() => pickLookBack(items), [items]);
 
   // while searching, the folder grid is replaced by matching items
-  const searchResults = useMemo(
-    () => searchItems(items, deferredSearch),
-    [items, deferredSearch]
-  );
+  const found = useMemo(() => searchVault(items, deferredSearch), [items, deferredSearch]);
+  const { similar, looking } = useSimilar(items, found);
+  const results = usePaged(found?.items ?? NONE, deferredSearch);
 
   const openLink = useCallback(async (url: string) => {
     try {
@@ -354,6 +356,8 @@ export default function InboxScreen() {
           contentContainerStyle={styles.body}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
+          onScroll={results.onScroll}
+          scrollEventThrottle={100}
         >
           {trouble && (
             <Text style={styles.trouble} accessibilityRole="alert">
@@ -363,14 +367,17 @@ export default function InboxScreen() {
             </Text>
           )}
 
-          {searchResults ? (
-            <View style={styles.pad}>
-              {searchResults.length === 0 ? (
-                <Text style={styles.noResults}>Nothing matches “{search.trim()}”.</Text>
-              ) : (
-                <MasonryGrid items={searchResults} styles={styles} onLongPress={setMenuItem} />
-              )}
-            </View>
+          {found ? (
+            <SearchResults
+              found={found}
+              query={search.trim()}
+              shown={results.shown}
+              more={results.more}
+              similar={similar}
+              looking={looking}
+              styles={styles}
+              onLongPress={setMenuItem}
+            />
           ) : !loaded ? null : items.length === 0 ? (
             <EmptyState styles={styles} onDemo={addDemoLinks} />
           ) : (
@@ -517,6 +524,66 @@ export default function InboxScreen() {
 
 type HomeStyles = CardStyles & ReturnType<typeof createStyles>;
 
+/**
+ * What a search found: the saves with the words, and those the server says are
+ * about the same thing. When no save has every word, the latter lead.
+ */
+function SearchResults({
+  found,
+  query,
+  shown,
+  more,
+  similar,
+  looking,
+  styles,
+  onLongPress,
+}: {
+  found: Found;
+  query: string;
+  /** The part of `found.items` to draw so far, and whether there is more. */
+  shown: VaultItem[];
+  more: boolean;
+  similar: VaultItem[];
+  /** The server hasn't answered yet. */
+  looking: boolean;
+  styles: HomeStyles;
+  onLongPress: (item: VaultItem) => void;
+}) {
+  const noteOf = useMemo(() => (item: VaultItem) => whyFound(item, found), [found]);
+  const { items, exact, corrected, understood } = found;
+
+  if (items.length === 0 && similar.length === 0) {
+    return (
+      <Text style={styles.noResults} accessibilityLiveRegion="polite">
+        {looking ? "Looking for something similar…" : `Nothing matches “${query}”.`}
+      </Text>
+    );
+  }
+
+  const count = `${items.length} ${items.length === 1 ? "save" : "saves"}`;
+  const meant = corrected.length > 0 ? ` for “${corrected.join(" ")}”` : "";
+  const matches = items.length > 0 && (
+    <View key="matches">
+      {exact ? (
+        <Text style={styles.resultLine} accessibilityLiveRegion="polite">
+          {[count + meant, ...understood].join(" · ")}
+        </Text>
+      ) : (
+        <Text style={styles.resultTitle}>Has some of those words</Text>
+      )}
+      <MasonryGrid items={shown} styles={styles} noteOf={noteOf} onLongPress={onLongPress} />
+    </View>
+  );
+  // below a list that is still growing they would be out of reach
+  const alike = similar.length > 0 && !(exact && more) && (
+    <View key="similar">
+      <Text style={styles.resultTitle}>Similar</Text>
+      <MasonryGrid items={similar} styles={styles} onLongPress={onLongPress} />
+    </View>
+  );
+  return <View style={styles.results}>{exact ? [matches, alike] : [alike, matches]}</View>;
+}
+
 function ModeTab({
   icon,
   label,
@@ -637,7 +704,23 @@ function createStyles(c: ThemeColors) {
       fontSize: 14,
       lineHeight: 20,
     },
-    noResults: { color: c.dim, textAlign: "center", marginTop: 24, fontSize: 15 },
+    results: { paddingHorizontal: PAGE_PAD, gap: 34 },
+    resultLine: { color: c.dim, fontSize: 13.5, marginBottom: 14 },
+    resultTitle: {
+      fontFamily: fonts.heading,
+      fontSize: 19,
+      lineHeight: 25,
+      letterSpacing: -0.4,
+      color: c.text,
+      marginBottom: 14,
+    },
+    noResults: {
+      color: c.dim,
+      textAlign: "center",
+      marginTop: 24,
+      paddingHorizontal: PAGE_PAD,
+      fontSize: 15,
+    },
     sectionHead: {
       flexDirection: "row",
       alignItems: "baseline",

@@ -12,7 +12,8 @@ Local-first capture inbox for [the Link Vault plan](../PLAN.md) (Phase 2, local-
 - **Deduplication** — URLs are normalized (scheme/host lowercased, `utm_*`, `fbclid`, `igsh`, YouTube `si`, X `s`, etc. stripped) and re-shares bump a `×N` counter instead of creating a second entry, matching the plan's `seen_count` model.
 - **Links and notes** — a share with only text (no URL) is saved as a note; captions shared with a link are kept with it.
 - **Favorites** — star an item from its detail screen; a "★ Starred" filter chip appears when any starred item exists; starred cards carry a ★ badge.
-- **Search, open, copy, delete** — tap a row to open the link in an in-app browser tab; long-press for copy/open/delete.
+- **Search** — instant and offline, over titles, categories, topics, authors, summaries, what is said in a video and what is in its picture. It forgives accents, endings and typing mistakes, and understands platforms ("insta"), kinds ("videos", "notes", "starred") and times ("last week", "in march"). A result says where the word was found if its card doesn't show it. With a server connected, saves about the same thing appear as *Similar* once you pause typing.
+- **Open, copy, delete** — tap a row to open the link in an in-app browser tab; long-press for copy/open/delete.
 - **Manual paste** — the input at the top doubles as the quick-capture form (and is the capture surface on web via `npm run web`).
 
 ## Running it (no Android Studio needed)
@@ -65,6 +66,8 @@ src/app/diagnostics.tsx # hidden: network probe, per-link report, fetch log
 src/components/cards.tsx # shared item card, masonry grid, canvas-card styles
 src/lib/inbox.ts      # takes shares over from files/linkvault/inbox/ via expo-file-system
 src/lib/extract.ts    # CORE EXTRACTION: OG/meta + platform fetchers, cache, enrichment queue
+src/lib/search.ts     # search on the phone; search-query.ts reads the query, search-words.ts compares words
+src/lib/meaning.ts    # similar saves by meaning, from the server
 src/lib/folders.ts    # platform folder derivation + labels
 src/lib/store.ts      # item types, loading and saving, useVault()
 src/lib/link.ts       # platform names, "is this the same link" (same file as apps/web/lib/link.ts)

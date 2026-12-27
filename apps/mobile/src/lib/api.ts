@@ -210,6 +210,29 @@ export async function getCaptures(
   }
 }
 
+/** GET /api/search — ids of the saves matching by words or meaning, best first. */
+export async function searchCaptures(
+  config: ApiConfig,
+  query: string
+): Promise<{ ok: true; ids: string[] } | Fail> {
+  try {
+    const { res, timedOut } = await apiFetch(
+      config,
+      `/api/search?q=${encodeURIComponent(query)}`,
+      { method: "GET" },
+      12000
+    );
+    if (timedOut || !res) return { ok: false, error: timedOut ? "timed out" : "network error" };
+    const body = await res.json().catch(() => null);
+    if (!res.ok || !body?.ok) return { ok: false, error: body?.error ?? `HTTP ${res.status}` };
+    const items: { id: string; by?: string }[] = Array.isArray(body.items) ? body.items : [];
+    // a server that doesn't say what a match is by fills up with unrelated saves
+    return { ok: true, ids: items.filter((i) => i.by).map((i) => i.id) };
+  } catch {
+    return { ok: false, error: "network error" };
+  }
+}
+
 /**
  * POST /api/captures/:id/retry — forced server re-enrichment (retry button
  * on server-failed items). Returns the fresh row to patch locally.
