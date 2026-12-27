@@ -66,12 +66,29 @@ function levelLabel(item: VaultItem): string {
 
 type DetailStyles = ReturnType<typeof createStyles>;
 
-/** Shown only when a save came back thin, so healthy ones stay quiet. */
-function thinReason(item: VaultItem): string | null {
-  if (item.kind !== "link") return null;
-  if (item.serverStatus === "failed") return "The server couldn't read this page.";
-  if (!item.enrichmentLevel) return "The preview hasn't been fetched yet.";
-  if (item.enrichmentLevel === "url_only") return "This site doesn't share a preview.";
+/** A new save gets its summary and category within a few minutes. */
+const SORTED_AFTER_MS = 10 * 60_000;
+
+/**
+ * Shown only when a save came back thin, so healthy ones stay quiet. `retry` is
+ * who gets asked again: the server, or the page itself.
+ */
+function thinReason(item: VaultItem): { text: string; retry: "server" | "page" } | null {
+  const isLink = item.kind === "link";
+  if (isLink && item.serverStatus === "failed") {
+    return { text: "The server couldn't read this page.", retry: "server" };
+  }
+  if (isLink && !item.enrichmentLevel) {
+    return { text: "The preview hasn't been fetched yet.", retry: "page" };
+  }
+  const age = Date.now() - Date.parse(item.createdAt);
+  if (item.serverId && item.serverStatus === "ready" && !item.summary && age > SORTED_AFTER_MS) {
+    const missing = item.categoryName ? "summary" : "summary or category";
+    return { text: `No ${missing} from the server yet.`, retry: "server" };
+  }
+  if (isLink && item.enrichmentLevel === "url_only") {
+    return { text: "This site doesn't share a preview.", retry: "page" };
+  }
   return null;
 }
 
@@ -166,7 +183,7 @@ export default function ItemDetailScreen() {
     }
   }, [item, refreshing, updateMany]);
 
-  // forced re-enrichment on the SERVER — only surfaced on server-failed items
+  // forced re-enrichment on the SERVER — only surfaced when it came back empty
   const retryServer = useCallback(async () => {
     if (!item?.serverId || retrying) return;
     setRetrying(true);
@@ -183,9 +200,11 @@ export default function ItemDetailScreen() {
       }
       updateMany([{ id: item.id, patch: { ...mergeServerIntoLocal(item, r.item) } }]);
       setNotice(
-        r.item.status === "ready"
-          ? "Server fetched the page"
-          : "Server still can't read this page — try again later"
+        r.item.status !== "ready"
+          ? "Server still can't read this page — try again later"
+          : r.item.summary
+            ? "Updated by the server"
+            : "The server is busy — try again later"
       );
     } finally {
       setRetrying(false);
@@ -255,9 +274,11 @@ export default function ItemDetailScreen() {
       setNotice(`Failed: ${r.error}`);
       return;
     }
-    updateMany([{ id: item.id, patch: { categoryId: cr.category.id, categoryName: name } }]);
+    // the server may have had it already, spelled its own way
+    const filedAs = cr.category.name;
+    updateMany([{ id: item.id, patch: { categoryId: cr.category.id, categoryName: filedAs } }]);
     setCatPicker(false);
-    setNotice(`Filed under “${name}”`);
+    setNotice(`Filed under “${filedAs}”`);
   }, [newCat, catBusy, item, updateMany]);
 
   if (!loaded) {
@@ -281,7 +302,6 @@ export default function ItemDetailScreen() {
   const picture = hasPicture(item);
   const domain = domainOf(item);
   const shareText = item.url ?? item.rawText ?? "";
-  const serverFailed = item.serverStatus === "failed";
   const thin = thinReason(item);
   const retryBusy = refreshing || retrying;
   // what the page said about itself; the summary, when there is one, leads
@@ -392,9 +412,9 @@ export default function ItemDetailScreen() {
 
         {thin && (
           <View style={styles.thin}>
-            <Text style={styles.thinText}>{thin}</Text>
+            <Text style={styles.thinText}>{thin.text}</Text>
             <Pressable
-              onPress={() => void (serverFailed ? retryServer() : refresh())}
+              onPress={() => void (thin.retry === "server" ? retryServer() : refresh())}
               disabled={retryBusy}
               hitSlop={10}
               accessibilityRole="button"
