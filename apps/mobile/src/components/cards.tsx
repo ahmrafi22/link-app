@@ -167,6 +167,7 @@ export function createCardStyles(c: ThemeColors) {
     cardTitle: { fontSize: 14.5, fontWeight: "600", color: c.text, lineHeight: 19 },
     source: { flexDirection: "row", alignItems: "center", gap: 5 },
     sourceText: { flexShrink: 1, fontSize: 12, color: c.dim },
+    cardNote: { fontSize: 12.5, lineHeight: 17, color: c.dim, fontStyle: "italic" },
   });
 }
 
@@ -294,11 +295,14 @@ export function ItemCard({
   item,
   styles,
   coverStyle,
+  note,
   onPress,
   onLongPress,
 }: {
   item: VaultItem;
   styles: CardStyles;
+  /** A line under the title, such as why a search found this. */
+  note?: string | null;
   /** Fixed cover box (shelves); omitted, the cover takes the image's shape. */
   coverStyle?: StyleProp<ViewStyle>;
   onPress: () => void;
@@ -323,6 +327,11 @@ export function ItemCard({
             {itemDisplayTitle(item)}
           </Text>
         )}
+        {note ? (
+          <Text style={styles.cardNote} numberOfLines={3}>
+            {note}
+          </Text>
+        ) : null}
         <SourceLine item={item} styles={styles} />
       </View>
     </PressableScale>
@@ -335,10 +344,13 @@ export function ItemCard({
 export const MasonryGrid = memo(function MasonryGrid({
   items,
   styles,
+  noteOf,
   onLongPress,
 }: {
   items: VaultItem[];
   styles: CardStyles;
+  /** Must be stable, like `items`. */
+  noteOf?: (item: VaultItem) => string | null;
   onLongPress?: (item: VaultItem) => void;
 }) {
   return (
@@ -352,6 +364,7 @@ export const MasonryGrid = memo(function MasonryGrid({
                 key={item.id}
                 item={item}
                 styles={styles}
+                note={noteOf?.(item)}
                 onPress={() => router.push(`/item/${item.id}`)}
                 onLongPress={onLongPress ? () => onLongPress(item) : undefined}
               />
