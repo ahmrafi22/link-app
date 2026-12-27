@@ -8,6 +8,7 @@ import { detectPlatform } from "@/lib/link";
 import { cap, normalizeUrl, urlHash, urlHashes } from "@/lib/normalize";
 import { runContentPasses } from "@/lib/pipeline";
 import { sb, sbErrorMessage, sbRows } from "@/lib/supabase";
+import { runUpkeep } from "@/lib/upkeep";
 
 export const dynamic = "force-dynamic";
 // enrichment via after() lands in Phase ③; the insert itself is fast and
@@ -204,7 +205,8 @@ async function dbError(res: Response): Promise<Response> {
 
 /**
  * GET /api/captures?state=&limit=&offset= — newest-first feed. `nextOffset`
- * is set when the page came back full.
+ * is set when the page came back full. Extra copies of a link, which upkeep
+ * sets aside as archived, are left out unless asked for by state.
  */
 export async function GET(req: Request) {
   if (!checkAuth(req)) return unauthorized();
@@ -225,7 +227,7 @@ export async function GET(req: Request) {
     offset: String(offset),
     limit: String(limit),
   });
-  if (state && STATES.has(state)) query.set("state", `eq.${state}`);
+  query.set("state", state && STATES.has(state) ? `eq.${state}` : "neq.archived");
 
   const res = await selectItems((columns) => {
     query.set("select", `${columns},categories(id,name,color)`);
@@ -238,6 +240,7 @@ export async function GET(req: Request) {
       { status: 500 }
     );
   }
+  if (offset === 0) after(runUpkeep);
   const nextOffset = Array.isArray(items) && items.length === limit ? offset + limit : null;
   return Response.json({ ok: true, items, nextOffset });
 }

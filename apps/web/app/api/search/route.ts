@@ -39,26 +39,31 @@ export async function GET(req: Request) {
     return Response.json({ error: "db_error" }, { status: 500 });
   }
 
-  // resolve category names for the fused ids
+  // resolve category names for the fused ids; the RPC doesn't know about extra
+  // copies of a link that upkeep set aside, so those are dropped here
   const ids = rows.map((r) => `"${r.id}"`).join(",");
   let catByItem = new Map<string, string>();
+  let setAside = new Set<string>();
   if (ids) {
     const res = await sb(
-      `items?select=id,categories(name)&id=in.(${ids})`
+      `items?select=id,state,categories(name)&id=in.(${ids})`
     );
     const full = (await res.json().catch(() => null)) as
-      | Array<{ id: string; categories: { name: string } | null }>
+      | Array<{ id: string; state: string; categories: { name: string } | null }>
       | null;
     if (res.ok && full) {
       catByItem = new Map(full.map((f) => [f.id, f.categories?.name ?? null]).filter(
         (pair): pair is [string, string] => Boolean(pair[1])
       ));
+      if (state !== "archived") {
+        setAside = new Set(full.filter((f) => f.state === "archived").map((f) => f.id));
+      }
     }
   }
 
   return Response.json({
     ok: true,
     mode: embedding ? "hybrid" : "fulltext",
-    items: rows.map((r) => ({ ...r, category_name: catByItem.get(r.id) ?? null })),
+    items: rows.filter((r) => !setAside.has(r.id)).map((r) => ({ ...r, category_name: catByItem.get(r.id) ?? null })),
   });
 }
