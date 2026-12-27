@@ -1,6 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { Directory, File, Paths } from "expo-file-system";
+import { Platform } from "react-native";
 
+import { addMissing, readVaultFile, writeVaultFile, type TextFiles } from "./vault-file";
+
+/**
+ * Where saves lived up to v0.6.1. AsyncStorage on Android is one SQLite file
+ * capped at 6 MB, and a value over about 2 MB can be written but not read back.
+ * Still used on web, which has no files.
+ */
 const STORAGE_KEY = "linkvault.items.v1";
 
 export type VaultItem = {
@@ -205,45 +214,157 @@ function makeId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export async function loadItems(): Promise<VaultItem[]> {
+const files: TextFiles = (() => {
+  const file = (name: string) => new File(Paths.document, "vault", name);
+  return {
+    exists: (name) => file(name).exists,
+    read: (name) => file(name).text(),
+    write: (name, text) => {
+      const dir = new Directory(Paths.document, "vault");
+      if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+      file(name).write(text);
+    },
+    move: (from, to) => file(from).move(file(to), { overwrite: true }),
+  };
+})();
+
+/** Fill in fields added after a save was stored. */
+function backfill(item: Partial<VaultItem>): VaultItem {
+  return {
+    description: null,
+    thumbnailUrl: null,
+    siteName: null,
+    meta: null,
+    enrichmentLevel: null,
+    enrichedAt: null,
+    enrichAttempts: 0,
+    favorite: false,
+    serverId: null,
+    syncedAt: null,
+    serverStatus: null,
+    categoryId: null,
+    categoryName: null,
+    summary: null,
+    topics: null,
+    imageContext: null,
+    transcript: null,
+    ...item,
+  } as VaultItem;
+}
+
+export type StorageProblem =
+  /** Some stored saves can't be read. They are kept, not overwritten. */
+  | "unreadable"
+  /** The last change is in memory only: the phone refused the write. */
+  | "unsaved";
+
+let problem: StorageProblem | null = null;
+const problemListeners = new Set<() => void>();
+
+function setProblem(next: StorageProblem | null): void {
+  if (problem === next) return;
+  problem = next;
+  problemListeners.forEach((notify) => notify());
+}
+
+export function getStorageProblem(): StorageProblem | null {
+  return problem;
+}
+
+/** Something the user should know about their saves, if anything. */
+export function useStorageProblem(): StorageProblem | null {
+  return useSyncExternalStore(
+    (notify) => {
+      problemListeners.add(notify);
+      return () => problemListeners.delete(notify);
+    },
+    getStorageProblem,
+    getStorageProblem
+  );
+}
+
+/** The saves as of the last load or save, shared by every screen. */
+let current: VaultItem[] | null = null;
+let loading: Promise<VaultItem[]> | null = null;
+
+async function readStored(): Promise<VaultItem[]> {
+  let items: VaultItem[] = [];
+  if (Platform.OS !== "web") {
+    const stored = await readVaultFile<Partial<VaultItem>>(files);
+    items = (stored.items ?? []).map(backfill);
+    if (stored.damaged) setProblem("unreadable");
+  }
+
+  // The old location. After the move it is empty, and this costs one lookup.
+  let old: unknown = null;
   try {
     const raw = await AsyncStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    // backfill fields added after v1 of the storage format
-    return parsed.map((item: Partial<VaultItem>) => ({
-      description: null,
-      thumbnailUrl: null,
-      siteName: null,
-      meta: null,
-      enrichmentLevel: null,
-      enrichedAt: null,
-      enrichAttempts: 0,
-      favorite: false,
-      serverId: null,
-      syncedAt: null,
-      serverStatus: null,
-      categoryId: null,
-      categoryName: null,
-      summary: null,
-      topics: null,
-      imageContext: null,
-      transcript: null,
-      ...item,
-    })) as VaultItem[];
+    old = raw ? JSON.parse(raw) : null;
   } catch {
-    return [];
+    // too big for Android to read back, or corrupted: leave it where it is, so
+    // nothing is lost for good, and try again on the next start
+    setProblem("unreadable");
+  }
+  if (!Array.isArray(old)) return items;
+  items = sortItems(addMissing(items, (old as Partial<VaultItem>[]).map(backfill)));
+  if (Platform.OS !== "web") {
+    try {
+      await writeVaultFile(files, items);
+      // only once the file holds them
+      await AsyncStorage.removeItem(STORAGE_KEY);
+    } catch {
+      setProblem("unsaved");
+    }
+  }
+  return items;
+}
+
+/** Every save, newest first. Reads storage once per app start. */
+export function loadItems(): Promise<VaultItem[]> {
+  if (current) return Promise.resolve(current);
+  loading ??= readStored().then((stored) => (current ??= stored));
+  return loading;
+}
+
+let unwritten = false;
+let writing: Promise<void> | null = null;
+
+async function writeUntilClean(): Promise<void> {
+  try {
+    while (unwritten && current) {
+      unwritten = false;
+      try {
+        if (Platform.OS === "web") {
+          await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(current));
+        } else {
+          await writeVaultFile(files, current);
+        }
+        if (problem === "unsaved") setProblem(null);
+      } catch {
+        setProblem("unsaved");
+      }
+    }
+  } finally {
+    writing = null;
   }
 }
 
-/** Persist a full list — also used by the sync engine outside useVault. */
+/**
+ * Keep a full list — also used by the sync engine outside useVault. Resolves
+ * once it is on disk. Changes made during a write are folded into the next one,
+ * so a burst of them costs two writes, not one each.
+ */
 export async function saveItems(items: VaultItem[]): Promise<void> {
-  try {
-    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(items));
-  } catch {
-    // storage full/unavailable — keep the in-memory list usable
+  if (!current) {
+    // a save made before storage was read must join what is there, not replace it
+    // (or another one made while waiting)
+    const stored = await loadItems();
+    items = sortItems(addMissing(items, current ?? stored));
   }
+  current = items;
+  unwritten = true;
+  writing ??= writeUntilClean();
+  await writing;
 }
 
 export function sortItems(items: VaultItem[]): VaultItem[] {
@@ -351,7 +472,7 @@ export function domainOf(item: VaultItem): string | null {
   }
 }
 
-/** Hook wiring the vault list to AsyncStorage. */
+/** Hook wiring the vault list to storage. */
 export function useVault() {
   const [items, setItems] = useState<VaultItem[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -370,6 +491,10 @@ export function useVault() {
     };
   }, []);
 
+  // changes build on the shared list, not this screen's copy of it: another
+  // screen may have changed something since this one last looked
+  const latest = useCallback(() => current ?? itemsRef.current, []);
+
   const commit = useCallback((next: VaultItem[]) => {
     itemsRef.current = next;
     setItems(next);
@@ -378,18 +503,18 @@ export function useVault() {
 
   const add = useCallback(
     (input: ShareInput): AddResult | null => {
-      const { items: next, result } = saveShareInput(itemsRef.current, input);
+      const { items: next, result } = saveShareInput(latest(), input);
       if (result) commit(next);
       return result;
     },
-    [commit]
+    [commit, latest]
   );
 
   const remove = useCallback(
     (id: string) => {
-      commit(removeItem(itemsRef.current, id));
+      commit(removeItem(latest(), id));
     },
-    [commit]
+    [commit, latest]
   );
 
   /** Batch-patch items (enrichment results, favorites) in one persist. */
@@ -398,24 +523,24 @@ export function useVault() {
       if (patches.length === 0) return;
       const byId = new Map(patches.map((p) => [p.id, p.patch]));
       commit(
-        itemsRef.current.map((item) => {
+        latest().map((item) => {
           const patch = byId.get(item.id);
           return patch ? { ...item, ...patch } : item;
         })
       );
     },
-    [commit]
+    [commit, latest]
   );
 
   const toggleFavorite = useCallback(
     (id: string) => {
       commit(
-        itemsRef.current.map((item) =>
+        latest().map((item) =>
           item.id === id ? { ...item, favorite: !item.favorite } : item
         )
       );
     },
-    [commit]
+    [commit, latest]
   );
 
   /** Replace the whole list (sync engine results) and persist. */
@@ -426,7 +551,7 @@ export function useVault() {
     [commit]
   );
 
-  /** Re-read from storage (e.g. after Settings ran a sync). */
+  /** Catch up with changes made on other screens (e.g. a sync in Settings). */
   const reload = useCallback(async () => {
     const stored = await loadItems();
     itemsRef.current = stored;

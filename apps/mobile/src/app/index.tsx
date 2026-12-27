@@ -48,7 +48,7 @@ import {
 } from "@/lib/folders";
 import { searchItems } from "@/lib/search";
 import { noteItemDeleted } from "@/lib/sync";
-import { itemDisplayTitle, useVault, type VaultItem } from "@/lib/store";
+import { itemDisplayTitle, useStorageProblem, useVault, type VaultItem } from "@/lib/store";
 import { fonts, useTheme, type ThemeColors } from "@/lib/theme";
 
 // module scope — layout-animation builders rebuilt in render re-fire on every
@@ -117,6 +117,7 @@ export default function InboxScreen() {
   // null until the user picks one — then the library's own default applies
   const [pickedMode, setPickedMode] = useState<FolderMode | null>(null);
   const { width: screenW } = useWindowDimensions();
+  const trouble = useStorageProblem();
 
   useEffect(() => {
     void loadFolderMode().then((m) => m && setPickedMode(m));
@@ -354,6 +355,14 @@ export default function InboxScreen() {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
+          {trouble && (
+            <Text style={styles.trouble} accessibilityRole="alert">
+              {trouble === "unsaved"
+                ? "This phone couldn’t store your latest changes. Free up some space, then open the app again."
+                : "Some of your saves couldn’t be read. They’re still on this phone, and new ones save normally."}
+            </Text>
+          )}
+
           {searchResults ? (
             <View style={styles.pad}>
               {searchResults.length === 0 ? (
@@ -472,7 +481,7 @@ export default function InboxScreen() {
               <Text style={styles.composerBtnText}>{draft.trim() ? "Save" : "Paste"}</Text>
             </Pressable>
           </View>
-        ) : (
+        ) : !loaded ? null : (
           <View style={styles.fabWrap}>
             <PressableScale
               onPress={() => setComposing(true)}
@@ -615,6 +624,18 @@ function createStyles(c: ThemeColors) {
       paddingHorizontal: PAGE_PAD,
       paddingTop: 8,
       paddingBottom: 14,
+    },
+    trouble: {
+      marginHorizontal: PAGE_PAD,
+      marginBottom: 18,
+      paddingHorizontal: 16,
+      paddingVertical: 13,
+      borderRadius: 16,
+      overflow: "hidden",
+      backgroundColor: c.surfaceAlt,
+      color: c.text,
+      fontSize: 14,
+      lineHeight: 20,
     },
     noResults: { color: c.dim, textAlign: "center", marginTop: 24, fontSize: 15 },
     sectionHead: {
