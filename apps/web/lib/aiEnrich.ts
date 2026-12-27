@@ -1,4 +1,5 @@
 import { aiConfigured, aiEmbed, aiJson, aiVision } from "./ai";
+import { findCategory, findOrCreateCategory, listCategories, type Category } from "./categories";
 import { cap } from "./normalize";
 import { sb, sbRows } from "./supabase";
 
@@ -74,15 +75,11 @@ async function loadItem(id: string): Promise<Item | null> {
   return rows?.[0] ?? null;
 }
 
-async function categoriesWithCounts(): Promise<
-  Array<{ id: string; name: string; description: string | null; count: number }>
-> {
-  const catsRes = await sb("categories?select=id,name,description&order=name.asc");
-  const cats = (await catsRes.json().catch(() => null)) as
-    | Array<{ id: string; name: string; description: string | null }>
-    | null;
-  if (!catsRes.ok || !cats) return [];
-  const countsRes = await sb("items?category_id=not.is.null&select=category_id");
+async function categoriesWithCounts(): Promise<Array<Category & { count: number }>> {
+  const cats = (await listCategories()) ?? [];
+  const countsRes = await sb(
+    "items?category_id=not.is.null&state=neq.archived&select=category_id"
+  );
   const rows = await sbRows<{ category_id: string }>(countsRes);
   const counts = new Map<string, number>();
   for (const r of rows ?? []) counts.set(r.category_id, (counts.get(r.category_id) ?? 0) + 1);
@@ -109,6 +106,12 @@ async function recentCorrections(): Promise<string[]> {
       return from ? `owner moved ${what} from "${from}" to "${to}"` : `owner filed ${what} under "${to}"`;
     })
     .filter((s): s is string => Boolean(s));
+}
+
+/** A category name out of the model's reply. Told to leave it null, it may write "null". */
+function nameFrom(raw: unknown): string {
+  const name = typeof raw === "string" ? raw.trim() : "";
+  return /^(null|none|n\/?a|undefined|uncategori[sz]ed)$/i.test(name) ? "" : name;
 }
 
 function sanitizeTopics(raw: unknown): string[] {
@@ -170,7 +173,7 @@ export async function aiEnrichItem(
     }
 
     // 2) semantic neighbors — same call doubles as the duplicate check
-    let neighborTitles: string[] = [];
+    const neighbors: Array<{ title: string; category_id: string | null }> = [];
     let duplicateOf: string | null = null;
     if (embedding) {
       const rel = await sb("rpc/related_items", {
@@ -181,6 +184,7 @@ export async function aiEnrichItem(
         id: string;
         title: string | null;
         platform: string | null;
+        category_id: string | null;
         similarity: number;
       }>(rel);
       for (const r of rows ?? []) {
@@ -193,7 +197,7 @@ export async function aiEnrichItem(
         ) {
           duplicateOf = r.id;
         }
-        neighborTitles.push(r.title ?? "(untitled)");
+        neighbors.push({ title: r.title ?? "(untitled)", category_id: r.category_id });
       }
     }
 
@@ -215,7 +219,10 @@ export async function aiEnrichItem(
       description: c.description,
       item_count: c.count,
     }));
-    context.similar_items_in_vault = neighborTitles;
+    context.similar_items_in_vault = neighbors.map((n) => ({
+      title: n.title,
+      category: cats.find((c) => c.id === n.category_id)?.name ?? null,
+    }));
     context.recent_owner_corrections = await recentCorrections();
 
     // 4) one strict-JSON call
@@ -225,11 +232,12 @@ export async function aiEnrichItem(
         "Summarize the item and decide its category.",
         "Respond with STRICT JSON only, no markdown:",
         '{"summary": "two sentences", "topics": ["kebab-case", "..."],',
-        ' "category_decision": {"existing_category": "name-or-null",',
+        ' "category_decision": {"existing_category": "exact name" or null,',
         '  "new_category": {"name": "...", "description": "one line"} or null,',
         '  "confidence": 0.0-1.0, "reason": "short"}}',
         "Rules:",
         "- Prefer an existing category; only propose new_category when nothing fits.",
+        "- similar_items_in_vault shows where the closest saves are filed. When this item belongs with them, use the same category.",
         "- confidence is your certainty; 0.7+ assigns an existing category, 0.8+ creates a new one. Below those, leave both null — never guess.",
         "- topics: max 6, lowercase kebab-case.",
         "- Recent owner corrections are strong signals; follow them.",
@@ -253,48 +261,27 @@ export async function aiEnrichItem(
     let assignedName: string | null = null;
     const manual = item.category_source === "manual";
     if (!manual) {
-      const existingName =
-        typeof decision.existing_category === "string" ? decision.existing_category.trim() : "";
-      const newName =
-        decision.new_category && typeof decision.new_category.name === "string"
-          ? decision.new_category.name.trim()
-          : "";
+      const existingName = nameFrom(decision.existing_category);
+      const newName = nameFrom(decision.new_category?.name);
+      const known =
+        findCategory(cats, existingName) ?? (existingName ? null : findCategory(cats, newName));
+      // naming a category that isn't there amounts to proposing it
+      const proposed = known ? "" : newName || existingName;
 
-      if (existingName && confidence >= MIN_MATCH) {
-        const hit = cats.find((c) => c.name.toLowerCase() === existingName.toLowerCase());
-        if (hit) {
-          patch.category_id = hit.id;
-          patch.category_source = "ai_matched";
-          assignedName = hit.name;
-        }
-      }
-      // a "new" category that already exists is used as is, never rewritten
-      const taken = cats.find((c) => c.name.toLowerCase() === newName.toLowerCase());
-      if (!assignedName && !existingName && taken && confidence >= MIN_NEW) {
-        patch.category_id = taken.id;
+      if (known && confidence >= (existingName ? MIN_MATCH : MIN_NEW)) {
+        patch.category_id = known.id;
         patch.category_source = "ai_matched";
-        assignedName = taken.name;
-      }
-      if (!assignedName && !existingName && newName && confidence >= MIN_NEW && newName.length <= 40) {
-        const create = await sb("categories?on_conflict=name", {
-          method: "POST",
-          headers: { Prefer: "resolution=ignore-duplicates,return=representation" },
-          body: JSON.stringify({
-            name: newName,
-            description:
-              typeof decision.new_category.description === "string"
-                ? cap(decision.new_category.description, 200)
-                : null,
-            is_ai_created: true,
-          }),
+        assignedName = known.name;
+      } else if (proposed && proposed.length <= 40 && confidence >= MIN_NEW) {
+        const about = decision.new_category?.description;
+        const made = await findOrCreateCategory(proposed, {
+          description: typeof about === "string" ? cap(about, 200) : null,
+          is_ai_created: true,
         });
-        const created = (await create.json().catch(() => null)) as
-          | Array<{ id: string; name: string }>
-          | null;
-        if (create.ok && created?.length) {
-          patch.category_id = created[0].id;
-          patch.category_source = "ai_new";
-          assignedName = created[0].name;
+        if (made) {
+          patch.category_id = made.category.id;
+          patch.category_source = made.created ? "ai_new" : "ai_matched";
+          assignedName = made.category.name;
         }
       }
       // no confident decision: keep the current category if there is one
