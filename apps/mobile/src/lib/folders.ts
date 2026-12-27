@@ -1,7 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import type { VaultItem } from "./store";
-import { categoryColors, isKnownPlatform, shelfColor } from "./theme";
+import { isKnownPlatform } from "./theme";
 
 /**
  * Folder model, two ways to slice the vault (user choice on Home):
@@ -83,7 +83,7 @@ export function folderLabel(key: string): string {
   return FOLDER_LABELS[key] ?? key;
 }
 
-export type Folder = { key: string; items: VaultItem[]; color: string };
+export type Folder = { key: string; items: VaultItem[] };
 
 export function itemsInFolder(items: VaultItem[], key: string): VaultItem[] {
   if (key === "all") return items;
@@ -102,7 +102,7 @@ export function itemsInFolder(items: VaultItem[], key: string): VaultItem[] {
 export function foldersFromItems(items: VaultItem[], mode: FolderMode = "platform"): Folder[] {
   const folders: Folder[] = [];
   const starred = items.filter((i) => i.favorite);
-  if (starred.length > 0) folders.push({ key: "starred", items: starred, color: shelfColor("starred") });
+  if (starred.length > 0) folders.push({ key: "starred", items: starred });
 
   if (mode === "category") {
     const groups = new Map<string, VaultItem[]>();
@@ -117,11 +117,8 @@ export function foldersFromItems(items: VaultItem[], mode: FolderMode = "platfor
     const keys = [...groups.keys()]
       .filter((k) => k !== CAT_NONE)
       .sort((a, b) => a.localeCompare(b));
-    const colors = categoryColors(keys);
     if (groups.has(CAT_NONE)) keys.push(CAT_NONE);
-    for (const key of keys) {
-      folders.push({ key, items: groups.get(key)!, color: colors.get(key) ?? shelfColor(key) });
-    }
+    for (const key of keys) folders.push({ key, items: groups.get(key)! });
   } else {
     const groups = new Map<string, VaultItem[]>();
     const keyOf = platformKeys(items);
@@ -132,10 +129,10 @@ export function foldersFromItems(items: VaultItem[], mode: FolderMode = "platfor
       if (group) group.push(i);
       else groups.set(key, [i]);
     }
-    for (const [key, group] of groups) folders.push({ key, items: group, color: shelfColor(key) });
+    for (const [key, group] of groups) folders.push({ key, items: group });
   }
 
   const notes = items.filter((i) => i.kind === "text");
-  if (notes.length > 0) folders.push({ key: "note", items: notes, color: shelfColor("note") });
+  if (notes.length > 0) folders.push({ key: "note", items: notes });
   return folders;
 }
