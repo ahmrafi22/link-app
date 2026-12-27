@@ -15,6 +15,18 @@ export type ThemeColors = {
   /** Accent as a button fill: always dark enough for white text. */
   accentFill: string;
   danger: string;
+  /** Face of a save that has no picture. One neutral for every platform. */
+  cover: string;
+  /** Inside of a folder, behind its photos. */
+  folderBack: string;
+  /** Frosted pane tint: enough to carry text over any photo blurred behind it. */
+  glass: string;
+  /** Lighter glass for controls that sit on the plain background. */
+  glassSoft: string;
+  /** Raised part of a glass control: the chosen segment. */
+  glassRaised: string;
+  /** Lit edge of a glass pane. */
+  glassEdge: string;
 };
 
 export const theme: { light: ThemeColors; dark: ThemeColors } = {
@@ -30,6 +42,12 @@ export const theme: { light: ThemeColors; dark: ThemeColors } = {
     accentSoft: "rgba(91,84,232,0.12)",
     accentFill: "#5048DC",
     danger: "#D64545",
+    cover: "#E1DFEB",
+    folderBack: "#CFCCDF",
+    glass: "rgba(250,249,255,0.76)",
+    glassSoft: "rgba(255,255,255,0.55)",
+    glassRaised: "#FFFFFF",
+    glassEdge: "rgba(255,255,255,0.95)",
   },
   dark: {
     bg: "#0A0A0C",
@@ -43,6 +61,12 @@ export const theme: { light: ThemeColors; dark: ThemeColors } = {
     accentSoft: "rgba(124,108,247,0.16)",
     accentFill: "#6153E6",
     danger: "#FF5A5A",
+    cover: "#23222E",
+    folderBack: "#2C2A3B",
+    glass: "rgba(28,27,38,0.68)",
+    glassSoft: "rgba(255,255,255,0.08)",
+    glassRaised: "rgba(255,255,255,0.16)",
+    glassEdge: "rgba(255,255,255,0.20)",
   },
 };
 
