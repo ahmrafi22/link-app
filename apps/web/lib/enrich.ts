@@ -1,4 +1,5 @@
-import { cap, detectPlatform, urlHash } from "./normalize";
+import { detectPlatform } from "./link";
+import { cap, urlHash } from "./normalize";
 import { sb, sbRows } from "./supabase";
 
 /**

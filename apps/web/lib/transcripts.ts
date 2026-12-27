@@ -1,4 +1,5 @@
-import { cap, detectPlatform } from "./normalize";
+import { detectPlatform } from "./link";
+import { cap } from "./normalize";
 import { sb } from "./supabase";
 
 /**
@@ -186,7 +187,7 @@ export async function transcriptPassItem(id: string): Promise<{ done: boolean }>
     const item = rows?.[0];
     if (!item?.url || item.transcript) return { done: false };
 
-    const platform = item.platform ?? detectPlatform(item.url);
+    const platform = detectPlatform(item.url);
     let text: string | null = null;
     if (platform === "tiktok") text = await tiktokTranscript(item.url);
     else if (platform === "facebook") text = await facebookTranscript(item.url);

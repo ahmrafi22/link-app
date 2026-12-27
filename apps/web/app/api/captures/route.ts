@@ -4,7 +4,8 @@ import { checkAuth, unauthorized } from "@/lib/auth";
 import { selectItems } from "@/lib/columns";
 import { enrichItem } from "@/lib/enrich";
 import { supabaseConfigured } from "@/lib/env";
-import { cap, detectPlatform, normalizeUrl, urlHash } from "@/lib/normalize";
+import { detectPlatform } from "@/lib/link";
+import { cap, normalizeUrl, urlHash, urlHashes } from "@/lib/normalize";
 import { runContentPasses } from "@/lib/pipeline";
 import { sb, sbErrorMessage, sbRows } from "@/lib/supabase";
 
@@ -27,7 +28,7 @@ const str = (v: unknown): string => (typeof v === "string" ? v : "");
 /**
  * POST /api/captures — capture intake (share target, web paste, bookmarklet).
  * Body: { url?, text?, title?, capturedAt?, clientExtracted?: {...} }
- * Dedupes on url_hash: an existing URL bumps seen_count instead of inserting.
+ * Dedupes on url_hash: a link that is already there is marked as seen again.
  */
 export async function POST(req: Request) {
   if (!checkAuth(req)) return unauthorized();
@@ -69,12 +70,16 @@ export async function POST(req: Request) {
     capturedAt = new Date(body.capturedAt).toISOString();
   }
 
-  // dedupe: same normalized URL → bump seen_count, keep the original
   if (url) {
-    const duplicate = await bumpExisting(url);
+    const duplicate = await bumpExisting(url, capturedAt);
     if (duplicate) return duplicate;
   }
-  const title = cap(str(body.title) || str(clientExtracted?.title), 300);  const row: Record<string, unknown> = {
+  if (!url && capturedAt) {
+    const again = await sameNote(text, capturedAt);
+    if (again) return again;
+  }
+  const title = cap(str(body.title) || str(clientExtracted?.title), 300);
+  const row: Record<string, unknown> = {
     url,
     url_hash: url ? urlHash(url) : null,
     kind: url ? "link" : "text",
@@ -105,7 +110,7 @@ export async function POST(req: Request) {
   // the phone and the share receiver can post the same link at once; the loser
   // of that race hits the url_hash unique index and counts as a duplicate
   if (insert.status === 409 && url) {
-    const duplicate = await bumpExisting(url);
+    const duplicate = await bumpExisting(url, capturedAt);
     if (duplicate) return duplicate;
   }
   if (!insert.ok || !inserted?.length) {
@@ -130,21 +135,60 @@ export async function POST(req: Request) {
   return Response.json({ ok: true, saved: "created", item: created }, { status: 201 });
 }
 
+/** Notes have no link to compare: the same words shared in the same second. */
+async function sameNote(text: string, capturedAt: string): Promise<Response | null> {
+  const words = cap(text, 5000);
+  if (!words) return null;
+  const from = Math.floor(Date.parse(capturedAt) / 1000) * 1000;
+  const notes = await sbRows<{ id: string; raw_text: string | null }>(
+    await sb(
+      `items?url=is.null&created_at=gte.${new Date(from).toISOString()}` +
+        `&created_at=lt.${new Date(from + 1000).toISOString()}&select=id,raw_text`
+    )
+  );
+  // the app sends the sharing app's title along with the text, the receiver doesn't
+  const same = notes?.find(
+    ({ raw_text: kept }) => kept && (kept.endsWith(words) || words.endsWith(kept))
+  );
+  return same ? Response.json({ ok: true, saved: "existing", id: same.id }) : null;
+}
+
+type Existing = {
+  id: string;
+  seen_count: number;
+  created_at: string;
+  last_seen_at: string | null;
+};
+
 /**
  * Response for an already-saved URL (bumping seen_count), a db_error response
  * when the lookup or update fails, or null when the URL is new.
  */
-async function bumpExisting(url: string): Promise<Response | null> {
-  const find = await sb(`items?url_hash=eq.${urlHash(url)}&select=id,seen_count&limit=1`);
+async function bumpExisting(url: string, capturedAt: string | null): Promise<Response | null> {
+  const find = await sb(
+    `items?url_hash=in.(${urlHashes(url).join(",")})` +
+      "&select=id,seen_count,created_at,last_seen_at&order=created_at.asc&limit=1"
+  );
   if (!find.ok) return dbError(find);
-  const existing = await sbRows<{ id: string; seen_count: number }>(find);
+  const existing = await sbRows<Existing>(find);
   const dup = existing?.[0];
   if (!dup) return null;
+
+  // one share can arrive twice: from the share receiver and from the app, or
+  // again after a lost reply. That is not the link being saved again. (Whole
+  // seconds, because the receiver sends no fractions.)
+  const second = (at: string | null) => (at ? Math.floor(Date.parse(at) / 1000) : NaN);
+  const seenAt = capturedAt ?? new Date().toISOString();
+  if (second(seenAt) === second(dup.created_at) || second(seenAt) === second(dup.last_seen_at)) {
+    return Response.json({ ok: true, saved: "existing", id: dup.id });
+  }
+
+  const lastSeen = dup.last_seen_at ?? dup.created_at;
   const patch = await sb(`items?id=eq.${dup.id}`, {
     method: "PATCH",
     body: JSON.stringify({
       seen_count: dup.seen_count + 1,
-      last_seen_at: new Date().toISOString(),
+      last_seen_at: Date.parse(seenAt) > Date.parse(lastSeen) ? seenAt : lastSeen,
     }),
   });
   if (!patch.ok) return dbError(patch);
