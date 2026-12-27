@@ -14,11 +14,47 @@ export type InboxEntry = {
   receivedAt: number;
 };
 
+const shareFile = (name: string) => new File(Paths.document, "linkvault", name);
+/** Left by the receiver when a share went straight to the server. */
+const SENT = "sent";
+
+/** Is there a share this app hasn't seen: in the inbox, or on the server only? */
+export function hasNewShares(): boolean {
+  if (Platform.OS !== "android") return false;
+  try {
+    return shareFile("inbox.jsonl").exists || shareFile(SENT).exists;
+  } catch {
+    return false;
+  }
+}
+
+/** True if a share went straight to the server since the last call. */
+export function takeSentMark(): boolean {
+  if (Platform.OS !== "android") return false;
+  try {
+    const mark = shareFile(SENT);
+    if (!mark.exists) return false;
+    mark.delete();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Put the mark back: the pull it asked for didn't work out. */
+export function restoreSentMark(): void {
+  try {
+    shareFile(SENT).write("1");
+  } catch {
+    // the next regular pull brings the share in
+  }
+}
+
 export async function drainInbox(): Promise<InboxEntry[]> {
   if (Platform.OS !== "android") return [];
   let file: File;
   try {
-    file = new File(Paths.document, "linkvault", "inbox.jsonl");
+    file = shareFile("inbox.jsonl");
   } catch {
     return [];
   }
@@ -46,7 +82,10 @@ export async function drainInbox(): Promise<InboxEntry[]> {
         text: typeof e.text === "string" ? e.text : "",
         subject: typeof e.subject === "string" ? e.subject : "",
         title: typeof e.title === "string" ? e.title : "",
-        receivedAt: typeof e.receivedAt === "number" ? e.receivedAt : Date.now(),
+        receivedAt:
+          typeof e.receivedAt === "number" && e.receivedAt > 0 && e.receivedAt <= Date.now()
+            ? e.receivedAt
+            : Date.now(),
       });
     } catch {
       // skip malformed lines
@@ -60,6 +99,7 @@ export function inboxEntryToShareInput(e: InboxEntry): {
   webUrl: string | null;
   text: string | null;
   title: string | null;
+  sharedAt: string;
 } {
   const blob = [e.title, e.subject, e.text]
     .map((s) => s.trim())
@@ -70,5 +110,6 @@ export function inboxEntryToShareInput(e: InboxEntry): {
     text: blob || null,
     // keep the title for display; the URL is extracted from the text blob
     title: e.title.trim() || null,
+    sharedAt: new Date(e.receivedAt).toISOString(),
   };
 }

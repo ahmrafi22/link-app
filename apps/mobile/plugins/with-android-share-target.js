@@ -71,6 +71,7 @@ class ${ACTIVITY_CLASS} : Activity() {
     Thread {
       val posted = postToServer(pendingCapture)
       if (posted) {
+        markSent()
         removeFromQueue(pendingCapture)
         showToastOnUiThread("Saved to Link Vault")
       } else {
@@ -129,6 +130,15 @@ class ${ACTIVITY_CLASS} : Activity() {
       }
     } catch (e: Exception) {
       // if even the queue fails there is nothing to recover
+    }
+  }
+
+  /** Tells the app to fetch this share from the server when it opens next. */
+  private fun markSent() {
+    try {
+      File(File(filesDir, "linkvault"), "sent").writeText("1")
+    } catch (e: Exception) {
+      // the app finds it with its next regular sync
     }
   }
 

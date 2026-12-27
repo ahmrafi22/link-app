@@ -5,7 +5,13 @@ import {
   selectEnrichTargets,
   type EnrichOptions,
 } from "./extract";
-import { drainInbox, inboxEntryToShareInput } from "./inbox";
+import {
+  drainInbox,
+  hasNewShares,
+  inboxEntryToShareInput,
+  restoreSentMark,
+  takeSentMark,
+} from "./inbox";
 import { noteItemDeleted, syncVault } from "./sync";
 import type { AddResult, ShareInput, VaultItem } from "./store";
 
@@ -64,7 +70,8 @@ function yieldToUi(): Promise<void> {
 
 /**
  * Run one quiet background cycle. Concurrent calls coalesce; wake reasons
- * are cooldown-gated so flipping apps doesn't restart network work.
+ * are cooldown-gated so flipping apps doesn't restart network work, unless
+ * something was shared in between: that has to be there when the user comes back.
  */
 export function requestBackgroundWork(
   reason: BackgroundReason,
@@ -72,7 +79,7 @@ export function requestBackgroundWork(
 ): Promise<void> {
   if (reason === "wake") {
     const age = Date.now() - lastWakeAt;
-    if (age < WAKE_COOLDOWN_MS) {
+    if (age < WAKE_COOLDOWN_MS && !hasNewShares()) {
       if (inFlight) return inFlight;
       return Promise.resolve();
     }
@@ -108,15 +115,25 @@ export function requestBackgroundWork(
       }
 
       // 2) Light sync — uploads/deletes always; pull only if cooldown expired
+      // or a share went straight to the server
       if (!isCancelled()) {
-        const base = handlers.getItems();
-        const res = await syncVault(base, {
-          forcePull: reason === "user",
-        });
-        if (!isCancelled() && !("skipped" in res)) {
-          const orphans = handlers.applySync(base, res.next);
-          for (const item of orphans) await noteItemDeleted(item);
-          await yieldToUi();
+        const sent = takeSentMark();
+        let settled = !sent;
+        try {
+          const base = handlers.getItems();
+          const res = await syncVault(base, {
+            forcePull: reason === "user" || sent,
+          });
+          if ("skipped" in res) {
+            settled = true;
+          } else if (!isCancelled()) {
+            const orphans = handlers.applySync(base, res.next);
+            settled ||= res.fresh;
+            for (const item of orphans) await noteItemDeleted(item);
+            await yieldToUi();
+          }
+        } finally {
+          if (!settled) restoreSentMark();
         }
       }
 
@@ -132,7 +149,7 @@ export function requestBackgroundWork(
       inFlight = null;
       if (queuedWake && AppState.currentState === "active") {
         queuedWake = false;
-        // next wake still respects cooldown via lastWakeAt
+        // still respects the cooldown, unless there are new shares
         void requestBackgroundWork("wake", handlers);
       }
     }
