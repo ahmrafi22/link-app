@@ -102,7 +102,7 @@ export default function InboxScreen() {
     [c]
   );
 
-  const { items, loaded, add, remove, updateMany, toggleFavorite, applyAll, reload, itemsRef } =
+  const { items, loaded, add, remove, updateMany, toggleFavorite, applySync, reload, itemsRef } =
     useVault();
 
   const [search, setSearch] = useState("");
@@ -154,16 +154,16 @@ export default function InboxScreen() {
   const handlersRef = useRef({
     getItems: () => itemsRef.current,
     add,
-    applyAll,
+    applySync,
     updateMany,
   });
-  handlersRef.current = { getItems: () => itemsRef.current, add, applyAll, updateMany };
+  handlersRef.current = { getItems: () => itemsRef.current, add, applySync, updateMany };
 
   const runQuietWork = useCallback((reason: "wake" | "user") => {
     return requestBackgroundWork(reason, {
       getItems: () => handlersRef.current.getItems(),
       add: (input) => handlersRef.current.add(input),
-      applyAll: (next) => handlersRef.current.applyAll(next),
+      applySync: (base, synced) => handlersRef.current.applySync(base, synced),
       updateMany: (patches) => handlersRef.current.updateMany(patches),
     });
   }, []);

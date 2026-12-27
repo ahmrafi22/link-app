@@ -185,7 +185,8 @@ export type SyncResult =
 
 /**
  * Sync round. Pure with respect to the list: takes the current items,
- * returns the next list — the caller commits (useVault applyAll / Settings).
+ * returns the next list. That list is as old as the sync is long, so the caller
+ * never stores it as is: it goes through reconcile (useVault applySync / Settings).
  *
  * Background path uses pull cooldown so AppState wakes don't download the
  * feed every time; uploads + pending deletes still run.
@@ -200,17 +201,19 @@ export async function syncVault(
   // 1) replay pending deletes first, so a pull can't resurrect them
   let deleted = 0;
   const pending = await readJsonList<string>(PENDING_DELETE_KEY);
-  const stillPending: string[] = [];
   const newTombs: Tombstone[] = [];
   for (const serverId of pending) {
     if (await deleteCapture(config, serverId)) {
       newTombs.push({ serverId, at: new Date().toISOString() });
       deleted += 1;
-    } else {
-      stillPending.push(serverId);
     }
   }
-  if (pending.length > 0) await writeJsonList(PENDING_DELETE_KEY, stillPending);
+  if (newTombs.length > 0) {
+    // read again: something may have been deleted while these were replayed
+    const done = new Set(newTombs.map((t) => t.serverId));
+    const queued = await readJsonList<string>(PENDING_DELETE_KEY);
+    await writeJsonList(PENDING_DELETE_KEY, queued.filter((id) => !done.has(id)));
+  }
   if (newTombs.length > 0) {
     const tombs = await readJsonList<Tombstone>(TOMBSTONE_KEY);
     tombs.push(...newTombs);
@@ -273,7 +276,8 @@ export async function syncVault(
       // best-effort
     }
     const tombs = await readJsonList<Tombstone>(TOMBSTONE_KEY);
-    const gone = new Set<string>([...tombs.map((t) => t.serverId), ...stillPending]);
+    const queued = await readJsonList<string>(PENDING_DELETE_KEY);
+    const gone = new Set<string>([...tombs.map((t) => t.serverId), ...queued]);
     const byServer = new Map<string, VaultItem>();
     const byUrl = new Map<string, VaultItem>();
     for (const item of working) {

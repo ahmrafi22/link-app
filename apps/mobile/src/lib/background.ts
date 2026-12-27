@@ -6,7 +6,7 @@ import {
   type EnrichOptions,
 } from "./extract";
 import { drainInbox, inboxEntryToShareInput } from "./inbox";
-import { syncVault } from "./sync";
+import { noteItemDeleted, syncVault } from "./sync";
 import type { AddResult, ShareInput, VaultItem } from "./store";
 
 /**
@@ -34,7 +34,8 @@ const PATCH_FLUSH_MS = 350;
 export type BackgroundHandlers = {
   getItems: () => VaultItem[];
   add: (input: ShareInput) => AddResult | null;
-  applyAll: (next: VaultItem[]) => void;
+  /** Returns items deleted here mid-upload; see reconcile. */
+  applySync: (base: VaultItem[], synced: VaultItem[]) => VaultItem[];
   updateMany: (patches: Array<{ id: string; patch: Partial<VaultItem> }>) => void;
 };
 
@@ -108,11 +109,13 @@ export function requestBackgroundWork(
 
       // 2) Light sync — uploads/deletes always; pull only if cooldown expired
       if (!isCancelled()) {
-        const res = await syncVault(handlers.getItems(), {
+        const base = handlers.getItems();
+        const res = await syncVault(base, {
           forcePull: reason === "user",
         });
         if (!isCancelled() && !("skipped" in res)) {
-          handlers.applyAll(res.next);
+          const orphans = handlers.applySync(base, res.next);
+          for (const item of orphans) await noteItemDeleted(item);
           await yieldToUi();
         }
       }

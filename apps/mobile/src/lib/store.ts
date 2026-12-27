@@ -3,6 +3,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Directory, File, Paths } from "expo-file-system";
 import { Platform } from "react-native";
 
+import { reconcile } from "./reconcile";
 import { addMissing, readVaultFile, writeVaultFile, type TextFiles } from "./vault-file";
 
 /**
@@ -543,12 +544,14 @@ export function useVault() {
     [commit, latest]
   );
 
-  /** Replace the whole list (sync engine results) and persist. */
-  const applyAll = useCallback(
-    (next: VaultItem[]) => {
-      commit(next);
+  /** Take over a sync's result, keeping whatever changed since it started. */
+  const applySync = useCallback(
+    (base: VaultItem[], synced: VaultItem[]) => {
+      const { items: next, orphans } = reconcile(base, synced, latest());
+      commit(sortItems(next));
+      return orphans;
     },
-    [commit]
+    [commit, latest]
   );
 
   /** Catch up with changes made on other screens (e.g. a sync in Settings). */
@@ -558,5 +561,5 @@ export function useVault() {
     setItems(stored);
   }, []);
 
-  return { items, loaded, add, remove, updateMany, toggleFavorite, applyAll, reload, itemsRef };
+  return { items, loaded, add, remove, updateMany, toggleFavorite, applySync, reload, itemsRef };
 }
