@@ -30,12 +30,15 @@ import {
   CELL_W,
   cellWindow,
   contentRect,
-  hashId,
   hitsCard,
   homeCamera,
   MAX_ZOOM,
   MIN_ZOOM,
+  PAPER,
+  printSize,
+  scatter,
   slotCell,
+  TITLE_H,
   visibleSlots,
   windowCenter,
   type Camera,
@@ -96,32 +99,17 @@ type Scene = {
   changing: boolean;
 };
 
-/** Print shapes on the board: a mix, but the same one for a save every time. */
-const PRINTS = [
-  { w: 124, h: 124 },
-  { w: 116, h: 142 },
-  { w: 134, h: 104 },
-];
-const PAPER = 5;
-const TITLE_H = 24;
-
-function printOf(item: VaultItem): { w: number; h: number; faceH: number } {
-  const p = PRINTS[(hashId(item.id) >> 9) % PRINTS.length];
-  const h = p.h + TITLE_H + PAPER * 2;
-  return { w: p.w + PAPER * 2, h, faceH: hasPicture(item) ? p.h : p.h + TITLE_H };
-}
-
 function place(item: VaultItem, slot: number, scene: Scene): Placed {
   const cell = slotCell(slot, scene.shown.length);
-  const h = hashId(item.id);
+  const { w, h } = printSize(item.id);
   // scattered while browsing; results straighten up so they read as a set
-  const mess = scene.searching ? 0.3 : 1;
+  const { dx, dy, deg } = scatter(item.id, w, h, scene.searching ? 0.3 : 1);
   return {
     item,
     slot,
-    x: (cell.col + scene.origin.col) * CELL_W + ((h % 56) - 28) * mess,
-    y: (cell.row + scene.origin.row) * CELL_H + (((h >> 3) % 56) - 28) * mess,
-    deg: (((h >> 6) % 22) - 11) * mess,
+    x: (cell.col + scene.origin.col) * CELL_W + dx,
+    y: (cell.row + scene.origin.row) * CELL_H + dy,
+    deg,
   };
 }
 
@@ -321,7 +309,7 @@ export const CanvasBoard = memo(function CanvasBoard({
       for (let i = cards.length - 1; i >= 0; i--) {
         const p = cards[i];
         if (p.leaving) continue;
-        const { w, h } = printOf(p.item);
+        const { w, h } = printSize(p.item.id);
         if (hitsCard({ x, y }, { x: p.x, y: p.y, w, h, deg: p.deg })) return p.item;
       }
       return null;
@@ -597,7 +585,8 @@ const Print = memo(
       ],
     }));
 
-    const { w, h, faceH } = printOf(item);
+    const { w, h, pictureH } = printSize(item.id);
+    const picture = hasPicture(item);
     return (
       <Animated.View
         style={[styles.print, { width: w, height: h, left: half - w / 2, top: half - h / 2 }, style]}
@@ -606,8 +595,12 @@ const Print = memo(
         accessibilityLabel={itemDisplayTitle(item)}
         onAccessibilityTap={() => onOpen(item)}
       >
-        <Cover item={item} size="print" style={[styles.face, { height: faceH }]} />
-        {hasPicture(item) && (
+        <Cover
+          item={item}
+          size="print"
+          style={[styles.face, { height: picture ? pictureH : pictureH + TITLE_H }]}
+        />
+        {picture && (
           <Text style={styles.title} numberOfLines={1}>
             {itemDisplayTitle(item)}
           </Text>

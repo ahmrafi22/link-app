@@ -11,8 +11,8 @@
  * World units are points at zoom 1, with (0, 0) at the center of the spiral.
  */
 
-export const CELL_W = 168;
-export const CELL_H = 196;
+export const CELL_W = 176;
+export const CELL_H = 208;
 export const MIN_ZOOM = 0.5;
 export const MAX_ZOOM = 2.5;
 
@@ -154,11 +154,56 @@ export function homeCamera(
   return { tx: -cx * scale, ty: -covered / 2 - cy * scale, scale };
 }
 
+/** Clear space kept between two cards, whatever their shape and lean. */
+export const CARD_GAP = 8;
+const MAX_LEAN = 6;
+
+/**
+ * How a card sits in its cell: a lean, and a nudge off center. The nudge only
+ * spends the room left once the leaning card's full extent, plus half the gap,
+ * is inside the cell — cells don't overlap, so cards can't either.
+ *
+ * `mess` runs from 0 (squared up) to 1 (scattered).
+ */
+export function scatter(
+  id: string,
+  w: number,
+  h: number,
+  mess: number
+): { dx: number; dy: number; deg: number } {
+  const n = hashId(id);
+  const deg = ((Math.floor(n / 64) % (2 * MAX_LEAN + 1)) - MAX_LEAN) * mess;
+  const a = (Math.abs(deg) * Math.PI) / 180;
+  const roomX = (CELL_W - CARD_GAP - (w * Math.cos(a) + h * Math.sin(a))) / 2;
+  const roomY = (CELL_H - CARD_GAP - (w * Math.sin(a) + h * Math.cos(a))) / 2;
+  return {
+    dx: Math.max(0, roomX) * (((n % 57) - 28) / 28) * mess,
+    dy: Math.max(0, roomY) * (((Math.floor(n / 8) % 57) - 28) / 28) * mess,
+    deg,
+  };
+}
+
 /** Stable per-id number behind each card's lean, nudge, and print shape. */
 export function hashId(s: string): number {
   let h = 7;
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
   return Math.abs(h);
+}
+
+/** White edge around a print, and the strip its title sits on. */
+export const PAPER = 5;
+export const TITLE_H = 24;
+/** Print shapes: a mix, but the same one for a save every time. */
+const PRINTS = [
+  { w: 124, h: 124 },
+  { w: 116, h: 142 },
+  { w: 134, h: 104 },
+];
+
+/** Outer size of a save's print, and the height of its picture. */
+export function printSize(id: string): { w: number; h: number; pictureH: number } {
+  const p = PRINTS[(hashId(id) >>> 9) % PRINTS.length];
+  return { w: p.w + PAPER * 2, h: p.h + TITLE_H + PAPER * 2, pictureH: p.h };
 }
 
 /** Is a world point on a card leaning by `deg` around its center? */
