@@ -1,4 +1,4 @@
-import Ionicons from "@react-native-vector-icons/ionicons";
+import Ionicons, { type IoniconsIconName } from "@react-native-vector-icons/ionicons";
 import * as Clipboard from "expo-clipboard";
 import * as WebBrowser from "expo-web-browser";
 import { router, useFocusEffect } from "expo-router";
@@ -449,12 +449,14 @@ export default function InboxScreen() {
               <View style={styles.pad}>
                 <View style={styles.tabs} accessibilityRole="tablist">
                   <ModeTab
+                    icon="albums-outline"
                     label="Categories"
                     active={folderMode === "category"}
                     onPress={() => chooseMode("category")}
                     styles={styles}
                   />
                   <ModeTab
+                    icon="globe-outline"
                     label="Platforms"
                     active={folderMode === "platform"}
                     onPress={() => chooseMode("platform")}
@@ -553,11 +555,13 @@ export default function InboxScreen() {
 type HomeStyles = CardStyles & ReturnType<typeof createStyles>;
 
 function ModeTab({
+  icon,
   label,
   active,
   onPress,
   styles,
 }: {
+  icon: IoniconsIconName;
   label: string;
   active: boolean;
   onPress: () => void;
@@ -566,11 +570,16 @@ function ModeTab({
   return (
     <Pressable
       onPress={onPress}
-      hitSlop={8}
       accessibilityRole="tab"
       accessibilityState={{ selected: active }}
+      style={[styles.tab, active && styles.tabActive]}
     >
-      <Text style={[styles.sectionTitle, !active && styles.tabIdle]}>{label}</Text>
+      <Ionicons
+        name={icon}
+        size={16}
+        color={active ? styles.tabTextActive.color : styles.tabText.color}
+      />
+      <Text style={[styles.tabText, active && styles.tabTextActive]}>{label}</Text>
     </Pressable>
   );
 }
@@ -660,7 +669,9 @@ function createStyles(c: ThemeColors) {
       height: 48,
       paddingHorizontal: 15,
       borderRadius: 24,
-      backgroundColor: c.surfaceAlt,
+      backgroundColor: c.glassSoft,
+      borderWidth: 1,
+      borderColor: c.glassEdge,
     },
     searchInput: { flex: 1, height: 48, paddingVertical: 0, fontSize: 15.5, color: c.text },
     noResults: { color: c.dim, textAlign: "center", marginTop: 24, fontSize: 15 },
@@ -683,9 +694,28 @@ function createStyles(c: ThemeColors) {
     shelf: { paddingHorizontal: PAGE_PAD, gap: 12 },
     shelfItem: { width: 152 },
     shelfCover: { height: 196 },
-    tabs: { flexDirection: "row", gap: 18, marginBottom: 14 },
-    tabIdle: { color: c.dim },
-    pockets: { flexDirection: "row", flexWrap: "wrap", gap: POCKET_GAP },
+    tabs: {
+      flexDirection: "row",
+      padding: 4,
+      marginBottom: 18,
+      borderRadius: 24,
+      backgroundColor: c.glassSoft,
+      borderWidth: 1,
+      borderColor: c.glassEdge,
+    },
+    tab: {
+      flex: 1,
+      height: 40,
+      borderRadius: 20,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 7,
+    },
+    tabActive: { backgroundColor: c.glassRaised, boxShadow: "0 2px 8px rgba(20,16,60,0.12)" },
+    tabText: { fontSize: 15, fontWeight: "600", color: c.dim },
+    tabTextActive: { color: c.text },
+    pockets: { flexDirection: "row", flexWrap: "wrap", columnGap: POCKET_GAP, rowGap: 20 },
     lookBackTitle: { marginBottom: 6 },
     lookBackRow: { flexDirection: "row", alignItems: "center", gap: 14, paddingVertical: 8 },
     lookBackCover: { width: 68, height: 68, borderRadius: 14 },
