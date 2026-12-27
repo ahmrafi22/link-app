@@ -51,7 +51,11 @@ function extractJson(raw: string): Record<string, unknown> | null {
   }
 }
 
-/** One LLM call, JSON-mode, strict. Returns parsed object or null. */
+/**
+ * One answer from the LLM, JSON-mode, strict. Returns parsed object or null.
+ * A model that is missing, out of quota, overloaded or too slow hands over to
+ * the next one.
+ */
 export async function aiJson(
   system: string,
   user: string
@@ -74,12 +78,15 @@ export async function aiJson(
             }),
             signal: AbortSignal.timeout(TIMEOUT_MS),
           }
-        );
-        if (res.status === 404 || res.status === 429) continue; // model unavailable → next
-        if (!res.ok) return null;
+        ).catch(() => null);
+        if (!res) continue;
+        // a bad key or a bad request fails the same way on every model
+        if ([400, 401, 403].includes(res.status)) return null;
+        if (!res.ok) continue;
         const body = await res.json().catch(() => null);
         const text = body?.candidates?.[0]?.content?.parts?.[0]?.text;
-        return typeof text === "string" ? extractJson(text) : null;
+        const parsed = typeof text === "string" ? extractJson(text) : null;
+        if (parsed) return parsed;
       }
       return null;
     }
