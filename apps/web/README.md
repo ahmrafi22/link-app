@@ -8,7 +8,7 @@ Next.js (App Router) on Vercel Hobby: capture API now, triage web UI in a later 
 |---|---|---|
 | `GET /api/health` | none | liveness + config report; pings Supabase when configured |
 | `POST /api/captures` | Bearer `APP_SECRET` | capture intake: `{url?, text?, title?, capturedAt?, clientExtracted?}`; dedupes on `url_hash` (existing → bumps `seen_count`, returns `{saved:"existing"}`); new → inserts `status=pending`, returns 201 with the row |
-| `GET /api/captures?state=&limit=&offset=` | Bearer `APP_SECRET` | newest-first feed (`state` ∈ inbox/saved/follow_up/archived, limit 1–200, default 50); without `state`, extra copies of a link that upkeep archived are left out. Page one also starts the upkeep below |
+| `GET /api/captures?state=&limit=&offset=&known=` | Bearer `APP_SECRET` | newest-first feed (`state` ∈ inbox/saved/follow_up/archived, limit 1–200, default 50); without `state`, extra copies of a link that upkeep archived are left out. Each page has a `tag`; send it back as `known` and an unchanged page comes back as `{unchanged:true}` without its rows. Page one also starts the upkeep below |
 | `DELETE /api/captures/:id` | Bearer `APP_SECRET` | remove one item (phone delete sync) |
 | `POST /api/captures/:id/retry` | Bearer `APP_SECRET` | forced re-enrichment + AI pass for one item (phone retry button) |
 | `POST /api/captures/:id/recategorize` | Bearer `APP_SECRET` | manual correction `{category_id: uuid\|null}` — sets `category_source=manual` (AI never overrides), records a feedback event |

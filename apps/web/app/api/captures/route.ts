@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { after } from "next/server";
 
 import { checkAuth, unauthorized } from "@/lib/auth";
@@ -204,9 +206,13 @@ async function dbError(res: Response): Promise<Response> {
 }
 
 /**
- * GET /api/captures?state=&limit=&offset= — newest-first feed. `nextOffset`
- * is set when the page came back full. Extra copies of a link, which upkeep
- * sets aside as archived, are left out unless asked for by state.
+ * GET /api/captures?state=&limit=&offset=&known= — newest-first feed.
+ * `nextOffset` is set when the page came back full. Extra copies of a link,
+ * which upkeep sets aside as archived, are left out unless asked for by state.
+ *
+ * `tag` names the page's content. A client that sends it back as `known` gets
+ * `unchanged` instead of rows it already has, so looking for news costs a phone
+ * next to nothing when there is none.
  */
 export async function GET(req: Request) {
   if (!checkAuth(req)) return unauthorized();
@@ -242,5 +248,9 @@ export async function GET(req: Request) {
   }
   if (offset === 0) after(runUpkeep);
   const nextOffset = Array.isArray(items) && items.length === limit ? offset + limit : null;
-  return Response.json({ ok: true, items, nextOffset });
+  const tag = createHash("sha256").update(JSON.stringify(items)).digest("hex").slice(0, 20);
+  if (params.get("known") === tag) {
+    return Response.json({ ok: true, unchanged: true, nextOffset, tag });
+  }
+  return Response.json({ ok: true, items, nextOffset, tag });
 }
