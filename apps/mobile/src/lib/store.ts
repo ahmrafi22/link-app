@@ -299,11 +299,37 @@ export async function saveItems(items: VaultItem[]): Promise<void> {
   await writing;
 }
 
+/** Is every change so far on disk? Gives one the disk refused another try. */
+export async function changesStored(): Promise<boolean> {
+  await writing;
+  if (problem === "unsaved" && current) await saveItems(current);
+  return !unwritten && problem !== "unsaved";
+}
+
 export function sortItems(items: VaultItem[]): VaultItem[] {
   return [...items].sort(
     (a, b) =>
       new Date(b.lastSeenAt || b.createdAt).getTime() -
       new Date(a.lastSeenAt || a.createdAt).getTime()
+  );
+}
+
+/** To the second: the server and the share receiver keep no fractions. */
+function sameMoment(a: string, b: string): boolean {
+  return Math.floor(Date.parse(a) / 1000) === Math.floor(Date.parse(b) / 1000);
+}
+
+/** The save this very share already made: read twice, or back from the server. */
+function alreadyMade(item: VaultItem, sharedAt: string, words: string | null): boolean {
+  if (item.kind === "link") {
+    return sameMoment(item.createdAt, sharedAt) || sameMoment(item.lastSeenAt, sharedAt);
+  }
+  // one of the two may carry the other app's title in front
+  return (
+    sameMoment(item.createdAt, sharedAt) &&
+    !!item.rawText &&
+    !!words &&
+    (item.rawText.endsWith(words) || words.endsWith(item.rawText))
   );
 }
 
@@ -321,6 +347,9 @@ export function saveShareInput(
     const idx = existing.findIndex((i) => i.urlKey === parsed.urlKey);
     if (idx !== -1) {
       const dupe = existing[idx];
+      if (input.sharedAt && alreadyMade(dupe, input.sharedAt, null)) {
+        return { items: existing, result: { item: dupe, duplicate: true } };
+      }
       const merged: VaultItem = {
         ...dupe,
         seenCount: dupe.seenCount + 1,
@@ -334,6 +363,13 @@ export function saveShareInput(
       return { items: sortItems(items), result: { item: merged, duplicate: true } };
     }
   }
+
+  const { sharedAt } = input;
+  const note =
+    parsed.kind === "text" && sharedAt
+      ? existing.find((i) => i.kind === "text" && alreadyMade(i, sharedAt, parsed.rawText))
+      : undefined;
+  if (note) return { items: existing, result: { item: note, duplicate: true } };
 
   const item: VaultItem = {
     id: makeId(),
@@ -437,8 +473,9 @@ export function useVault() {
 
   const add = useCallback(
     (input: ShareInput): AddResult | null => {
-      const { items: next, result } = saveShareInput(latest(), input);
-      if (result) commit(next);
+      const before = latest();
+      const { items: next, result } = saveShareInput(before, input);
+      if (result && next !== before) commit(next);
       return result;
     },
     [commit, latest]

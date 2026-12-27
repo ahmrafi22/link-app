@@ -167,16 +167,28 @@ export async function postCapture(
   }
 }
 
+export type FeedPage = {
+  ok: true;
+  items: ApiItem[];
+  nextOffset: number | null;
+  /** Names this exact page; ask with it, and the answer can be "same as then". */
+  tag: string | null;
+  /** The page is the one named by `known`, so `items` was left out. */
+  unchanged: boolean;
+};
+
 /** GET /api/captures — one page of the feed, newest first (limit ≤ 200). */
 export async function getCaptures(
   config: ApiConfig,
   limit = 200,
-  offset = 0
-): Promise<{ ok: true; items: ApiItem[]; nextOffset: number | null } | Fail> {
+  offset = 0,
+  known: string | null = null
+): Promise<FeedPage | Fail> {
   try {
     const { res, timedOut } = await apiFetch(
       config,
-      `/api/captures?limit=${Math.min(Math.max(limit, 1), 200)}&offset=${offset}`,
+      `/api/captures?limit=${Math.min(Math.max(limit, 1), 200)}&offset=${offset}` +
+        (known ? `&known=${encodeURIComponent(known)}` : ""),
       { method: "GET" },
       15000
     );
@@ -190,6 +202,8 @@ export async function getCaptures(
       ok: true,
       items: Array.isArray(body.items) ? body.items : [],
       nextOffset: typeof body.nextOffset === "number" ? body.nextOffset : null,
+      tag: typeof body.tag === "string" ? body.tag : null,
+      unchanged: body.unchanged === true,
     };
   } catch {
     return { ok: false, error: "network error" };

@@ -17,8 +17,8 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { IconButton } from "@/components/cards";
 import { clearApiConfig, getApiConfig, saveApiConfig, testConnection } from "@/lib/api";
 import { reconcile } from "@/lib/reconcile";
-import { loadItems, saveItems, sortItems } from "@/lib/store";
-import { noteItemDeleted, syncVault } from "@/lib/sync";
+import { changesStored, loadItems, saveItems, sortItems } from "@/lib/store";
+import { noteItemDeleted, rememberFeed, syncVault } from "@/lib/sync";
 import { fonts, useTheme, type ThemeColors } from "@/lib/theme";
 
 export default function SettingsScreen() {
@@ -108,6 +108,7 @@ export default function SettingsScreen() {
       const { items, orphans } = reconcile(base, res.next, await loadItems());
       await saveItems(sortItems(items));
       for (const item of orphans) await noteItemDeleted(item);
+      if (await changesStored()) await rememberFeed(res.seen);
       await refreshCounts();
       const parts: string[] = [];
       if (res.uploaded) parts.push(`↑${res.uploaded} uploaded`);
