@@ -47,10 +47,38 @@ const splashSvg = `<svg width="${SPLASH}" height="${SPLASH}" xmlns="http://www.w
   </g>
 </svg>`;
 
+// In-app logo: the app icon with a larger glyph, because it is shown at ~40px
+const LOGO = 192;
+const logoSvg = `<svg width="${LOGO}" height="${LOGO}" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4F46E5"/>
+      <stop offset="1" stop-color="#312E81"/>
+    </linearGradient>
+  </defs>
+  <rect width="${LOGO}" height="${LOGO}" fill="url(#bg)"/>
+  <g transform="translate(${(LOGO - 124) / 2}, ${(LOGO - 124) / 2})">
+    ${glyph(124, 2.3)}
+  </g>
+</svg>`;
+
+// Soft light behind the home screen: glass needs something to sit on
+const ambientSvg = (color, top, low) => `<svg width="390" height="844" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="a"><stop offset="0" stop-color="${color}" stop-opacity="${top}"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></radialGradient>
+    <radialGradient id="b"><stop offset="0" stop-color="${color}" stop-opacity="${low}"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></radialGradient>
+  </defs>
+  <ellipse cx="350" cy="40" rx="330" ry="300" fill="url(#a)"/>
+  <ellipse cx="20" cy="600" rx="320" ry="340" fill="url(#b)"/>
+</svg>`;
+
 const out = "assets/images";
 await sharp(Buffer.from(appIconSvg)).png().toFile(`${out}/icon.png`);
 await sharp(Buffer.from(appIconSvg)).resize(48).png().toFile(`${out}/favicon.png`);
 await sharp(Buffer.from(adaptiveSvg)).png().toFile(`${out}/android-icon-foreground.png`);
 await sharp(Buffer.from(adaptiveSvg)).png().toFile(`${out}/android-icon-monochrome.png`);
 await sharp(Buffer.from(splashSvg)).png().toFile(`${out}/splash-icon.png`);
+await sharp(Buffer.from(logoSvg)).png().toFile(`${out}/logo.png`);
+await sharp(Buffer.from(ambientSvg("#6C63F0", 0.3, 0.2))).png().toFile(`${out}/ambient-light.png`);
+await sharp(Buffer.from(ambientSvg("#5B50E6", 0.34, 0.22))).png().toFile(`${out}/ambient-dark.png`);
 console.log("icons generated in", out);
