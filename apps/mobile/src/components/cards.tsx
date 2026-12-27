@@ -172,6 +172,14 @@ export function createCardStyles(c: ThemeColors) {
 
 export type CardStyles = ReturnType<typeof createCardStyles>;
 
+/**
+ * Android decodes remote images at full size unless told otherwise, and a
+ * screen of 1280px thumbnails is over 100 MB. Decode at the size shown, times
+ * 1.5 so the canvas stays sharp when zoomed in. (resizeMultiplier is a real
+ * Android prop that the RN types leave out; other platforms ignore both.)
+ */
+const THUMB_DECODE = { resizeMethod: "resize" as const, resizeMultiplier: 1.5 };
+
 /** Thumbnail aspect ratios measured once per session (Image.getSize decodes
  * the image header — doing it on every card mount is wasted work). */
 const ratioCache = new Map<string, number>();
@@ -229,6 +237,7 @@ export const Cover = memo(function Cover({
           source={{ uri: item.thumbnailUrl! }}
           style={local.fill}
           resizeMode="cover"
+          {...(size === "lg" ? null : THUMB_DECODE)}
           onError={() => setBrokenUrl(item.thumbnailUrl)}
         />
       ) : size === "sm" ? (
