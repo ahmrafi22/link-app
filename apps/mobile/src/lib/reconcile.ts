@@ -1,4 +1,5 @@
 import type { VaultItem } from "./store";
+import { joinTwins, later } from "./twins";
 
 /** What changed on an item between two versions of it. */
 function changesBetween(before: VaultItem, after: VaultItem): Partial<VaultItem> {
@@ -8,8 +9,6 @@ function changesBetween(before: VaultItem, after: VaultItem): Partial<VaultItem>
   }
   return out as Partial<VaultItem>;
 }
-
-const later = (a: string, b: string) => (Date.parse(a) >= Date.parse(b) ? a : b);
 
 /**
  * A sync takes seconds, and the user doesn't wait for it. Bring its result
@@ -37,8 +36,7 @@ export function reconcile(
   const nowById = new Map(now.map((i) => [i.id, i]));
   const items: VaultItem[] = [];
   const orphans: VaultItem[] = [];
-  const at = new Map<string, number>();
-  const atUrl = new Map<string, number>();
+  const kept = new Set<string>();
 
   for (const item of synced) {
     const before = baseById.get(item.id);
@@ -63,26 +61,13 @@ export function reconcile(
       // two syncs overlapped and both brought it in
       result = { ...item, favorite: current.favorite };
     }
-    at.set(result.id, items.length);
-    if (result.urlKey) atUrl.set(result.urlKey, items.length);
+    kept.add(result.id);
     items.push(result);
   }
 
   for (const added of now) {
-    if (baseById.has(added.id) || at.has(added.id)) continue;
-    const twin = added.urlKey ? atUrl.get(added.urlKey) : undefined;
-    if (twin === undefined) {
-      items.push(added);
-      continue;
-    }
-    // the same link also came down from the server: one save, not two
-    const other = items[twin];
-    items[twin] = {
-      ...other,
-      favorite: other.favorite || added.favorite,
-      seenCount: Math.max(other.seenCount, added.seenCount),
-      lastSeenAt: later(other.lastSeenAt, added.lastSeenAt),
-    };
+    if (!baseById.has(added.id) && !kept.has(added.id)) items.push(added);
   }
-  return { items, orphans };
+  // a link added here may have come down from the server as well: one save, not two
+  return { items: joinTwins(items), orphans };
 }

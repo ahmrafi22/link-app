@@ -2,7 +2,8 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
 
 import { patchFromResult } from "./enrich-patch";
-import { detectPlatform, normalizeUrl, type VaultItem } from "./store";
+import { detectPlatform, linkKey } from "./link";
+import type { VaultItem } from "./store";
 
 /**
  * ============================================================================
@@ -462,7 +463,7 @@ export async function extractForUrl(
   url: string,
   opts: { force?: boolean } = {}
 ): Promise<ExtractOutcome> {
-  const urlKey = normalizeUrl(url) ?? url;
+  const urlKey = linkKey(url) ?? url;
 
   if (!opts.force) {
     const cache = await loadCache();

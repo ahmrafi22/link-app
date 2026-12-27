@@ -3,7 +3,9 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Directory, File, Paths } from "expo-file-system";
 import { Platform } from "react-native";
 
+import { detectPlatform, linkKey } from "./link";
 import { reconcile } from "./reconcile";
+import { joinTwins, later, relink } from "./twins";
 import { addMissing, readVaultFile, writeVaultFile, type TextFiles } from "./vault-file";
 
 /**
@@ -18,7 +20,7 @@ export type VaultItem = {
   kind: "link" | "text";
   /** Original URL as received (links only). */
   url: string | null;
-  /** Normalized URL used for deduplication (links only). */
+  /** linkKey of the URL: equal for every form of the same link (links only). */
   urlKey: string | null;
   title: string | null;
   /** Caption / extra text shared along with the link, or the note body. */
@@ -57,109 +59,14 @@ export type VaultItem = {
   transcript: string | null;
 };
 
-const PLATFORM_MAP: Array<[string[], string]> = [
-  [["x.com", "twitter.com", "t.co"], "x"],
-  [["instagram.com"], "instagram"],
-  [["facebook.com", "fb.watch", "fb.me", "m.facebook.com"], "facebook"],
-  [["youtube.com", "youtu.be"], "youtube"],
-  [["reddit.com", "redd.it"], "reddit"],
-  [["tiktok.com"], "tiktok"],
-  [["threads.net", "threads.com"], "threads"],
-  [["pinterest.com", "pin.it"], "pinterest"],
-  [["linkedin.com", "lnkd.in"], "linkedin"],
-  [["github.com"], "github"],
-];
-
-/** Tracking params stripped from any host (plan: strip utm_* + common trackers). */
-const GENERIC_TRACKING_PARAMS = [
-  "utm_source",
-  "utm_medium",
-  "utm_campaign",
-  "utm_term",
-  "utm_content",
-  "utm_id",
-  "utm_name",
-  "fbclid",
-  "gclid",
-  "dclid",
-  "msclkid",
-  "igsh",
-  "igshid",
-  "si",
-  "mkt_tok",
-  "mc_cid",
-  "mc_eid",
-  "ref_src",
-  "ref_url",
-  "_hsenc",
-  "_hsmi",
-];
-
-/** Tracking params that only make sense for a specific host. */
-const HOST_TRACKING_PARAMS: Record<string, string[]> = {
-  "x.com": ["s", "t", "cn"],
-  "twitter.com": ["s", "t", "cn"],
-  "youtube.com": ["feature", "pp"],
-  "youtu.be": ["feature", "pp"],
-  "instagram.com": ["img_index", "story_media_id", "hl"],
-  "reddit.com": ["share_id", "context"],
-};
-
-export function detectPlatform(url: string | null): string | null {
-  if (!url) return null;
-  try {
-    const host = new URL(url).hostname.replace(/^www\./, "").toLowerCase();
-    for (const [hosts, name] of PLATFORM_MAP) {
-      if (hosts.includes(host)) return name;
-    }
-    return host;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Normalize a URL for deduplication: lowercase scheme/host, drop default
- * port, drop fragment, strip tracking params. Returns null when the input
- * is not a parsable URL.
- */
-export function normalizeUrl(input: string): string | null {
-  const trimmed = input.trim();
-  if (!trimmed) return null;
-  try {
-    const url = new URL(trimmed);
-    if (!/^https?:$/.test(url.protocol)) return null;
-    if (!url.hostname.includes(".")) return null;
-
-    const host = url.hostname.replace(/^www\./, "").toLowerCase();
-    for (const key of [...url.searchParams.keys()]) {
-      const lk = key.toLowerCase();
-      if (
-        GENERIC_TRACKING_PARAMS.includes(lk) ||
-        (HOST_TRACKING_PARAMS[host] ?? []).includes(lk)
-      ) {
-        url.searchParams.delete(key);
-      }
-    }
-    url.hash = "";
-    url.protocol = url.protocol.toLowerCase();
-    url.hostname = host;
-
-    const search = url.searchParams.toString();
-    let normalized = `${url.protocol}//${host}${url.pathname}`;
-    if (search) normalized += `?${search}`;
-    return normalized;
-  } catch {
-    return null;
-  }
-}
-
 const URL_REGEX = /https?:\/\/[^\s<>"')\]]+/i;
 
 export type ShareInput = {
   webUrl?: string | null;
   text?: string | null;
   title?: string | null;
+  /** When it was shared, if that was before now (ISO). */
+  sharedAt?: string | null;
 };
 
 export type AddResult = {
@@ -178,10 +85,6 @@ export function parseShareInput(input: ShareInput): {
 } | null {
   const text = input.text?.trim() || null;
   let url = input.webUrl?.trim() || null;
-  if (url) {
-    const normalized = normalizeUrl(url);
-    url = normalized ?? url;
-  }
   if (!url && text) {
     const match = text.match(URL_REGEX);
     if (match) url = match[0].replace(/[.,;:!?)\]]+$/, "");
@@ -195,7 +98,7 @@ export function parseShareInput(input: ShareInput): {
     return {
       kind: "link",
       url,
-      urlKey: normalizeUrl(url) ?? url,
+      urlKey: linkKey(url) ?? url,
       title: input.title?.trim() || null,
       rawText: raw,
       platform: detectPlatform(url),
@@ -284,6 +187,32 @@ export function useStorageProblem(): StorageProblem | null {
   );
 }
 
+/** Raise it when lib/link.ts changes, and stored saves are gone over once more. */
+const LINK_RULES = "1";
+const LINK_RULES_KEY = "linkvault.linkrules.v1";
+
+/**
+ * Bring saves made under older rules in line with today's: the right platform,
+ * a link key that recognizes every form of the link, one save per link.
+ */
+async function refile(items: VaultItem[]): Promise<VaultItem[]> {
+  try {
+    if ((await AsyncStorage.getItem(LINK_RULES_KEY)) === LINK_RULES) return items;
+  } catch {
+    return items;
+  }
+  const next = sortItems(joinTwins(items.map(relink)));
+  try {
+    if (Platform.OS === "web") await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    else if (next.length > 0) await writeVaultFile(files, next);
+    // some saves couldn't be read: they still need this when they can be
+    if (problem !== "unreadable") await AsyncStorage.setItem(LINK_RULES_KEY, LINK_RULES);
+  } catch {
+    // not on disk: done again on the next start
+  }
+  return next;
+}
+
 /** The saves as of the last load or save, shared by every screen. */
 let current: VaultItem[] | null = null;
 let loading: Promise<VaultItem[]> | null = null;
@@ -323,7 +252,9 @@ async function readStored(): Promise<VaultItem[]> {
 /** Every save, newest first. Reads storage once per app start. */
 export function loadItems(): Promise<VaultItem[]> {
   if (current) return Promise.resolve(current);
-  loading ??= readStored().then((stored) => (current ??= stored));
+  loading ??= readStored()
+    .then(refile)
+    .then((stored) => (current ??= stored));
   return loading;
 }
 
@@ -384,6 +315,8 @@ export function saveShareInput(
   if (!parsed) return { items: existing, result: null };
 
   const now = new Date().toISOString();
+  // a share made offline belongs at the time it was made, not when it got here
+  const at = input.sharedAt && Date.parse(input.sharedAt) <= Date.now() ? input.sharedAt : now;
   if (parsed.urlKey) {
     const idx = existing.findIndex((i) => i.urlKey === parsed.urlKey);
     if (idx !== -1) {
@@ -391,7 +324,7 @@ export function saveShareInput(
       const merged: VaultItem = {
         ...dupe,
         seenCount: dupe.seenCount + 1,
-        lastSeenAt: now,
+        lastSeenAt: later(dupe.lastSeenAt, at),
         // fill in title/caption the first share didn't have
         title: dupe.title ?? parsed.title,
         rawText: dupe.rawText ?? parsed.rawText,
@@ -422,8 +355,8 @@ export function saveShareInput(
     topics: null,
     imageContext: null,
     transcript: null,
-    createdAt: now,
-    lastSeenAt: now,
+    createdAt: at,
+    lastSeenAt: at,
     seenCount: 1,
   };
   return { items: sortItems([item, ...existing]), result: { item, duplicate: false } };

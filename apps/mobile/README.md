@@ -66,7 +66,8 @@ src/components/cards.tsx # shared item card, masonry grid, canvas-card styles
 src/lib/inbox.ts      # reads/clears files/linkvault/inbox.jsonl via expo-file-system
 src/lib/extract.ts    # CORE EXTRACTION: OG/meta + platform fetchers, cache, enrichment queue
 src/lib/folders.ts    # platform folder derivation + labels
-src/lib/store.ts      # item types, URL normalization/dedupe, AsyncStorage CRUD, useVault()
+src/lib/store.ts      # item types, loading and saving, useVault()
+src/lib/link.ts       # platform names, "is this the same link" (same file as apps/web/lib/link.ts)
 src/lib/theme.ts      # light/dark palette
 scripts/make-icons.mjs# regenerates assets/images icon set (npm run icons)
 ```
