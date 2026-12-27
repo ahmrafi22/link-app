@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { patchFromResult } from "@/lib/enrich-patch";
 import { DEMO_URLS, clearExtractCache, extractForUrl, readFetchLog, type FetchLogEntry } from "@/lib/extract";
 import { domainOf, useVault, type VaultItem } from "@/lib/store";
 import { useTheme, type ThemeColors } from "@/lib/theme";
@@ -76,21 +77,7 @@ export default function DiagnosticsScreen() {
   const patchFromOutcome = useCallback(
     (item: VaultItem, outcome: Awaited<ReturnType<typeof extractForUrl>>) => {
       if (outcome.status !== "done") return;
-      updateMany([
-        {
-          id: item.id,
-          patch: {
-            title: item.title ?? outcome.result.title,
-            description: outcome.result.description,
-            thumbnailUrl: outcome.result.thumbnailUrl,
-            siteName: outcome.result.siteName,
-            meta: outcome.result.meta,
-            enrichmentLevel: outcome.result.level,
-            enrichedAt: new Date().toISOString(),
-            enrichAttempts: 0,
-          },
-        },
-      ]);
+      updateMany([{ id: item.id, patch: patchFromResult(item, outcome.result) }]);
     },
     [updateMany]
   );

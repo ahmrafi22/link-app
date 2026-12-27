@@ -1,6 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
 
+import { patchFromResult } from "./enrich-patch";
 import { detectPlatform, normalizeUrl, type VaultItem } from "./store";
 
 /**
@@ -635,16 +636,7 @@ export async function enrichLinks(
       if (outcome.status === "done") {
         onResult({
           id: item.id,
-          patch: {
-            title: item.title ?? outcome.result.title,
-            description: outcome.result.description,
-            thumbnailUrl: outcome.result.thumbnailUrl,
-            siteName: outcome.result.siteName,
-            meta: outcome.result.meta,
-            enrichmentLevel: outcome.result.level,
-            enrichedAt: new Date().toISOString(),
-            enrichAttempts: 0,
-          },
+          patch: patchFromResult(item, outcome.result),
         });
       } else if (outcome.status === "timeout") {
         onResult({

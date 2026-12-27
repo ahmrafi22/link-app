@@ -38,6 +38,7 @@ import {
   setItemCategory,
   type CategoryInfo,
 } from "@/lib/api";
+import { patchFromResult } from "@/lib/enrich-patch";
 import { extractForUrl } from "@/lib/extract";
 import { mergeServerIntoLocal, noteItemDeleted } from "@/lib/sync";
 import { domainOf, itemDisplayTitle, useVault, type VaultItem } from "@/lib/store";
@@ -151,21 +152,7 @@ export default function ItemDetailScreen() {
     try {
       const outcome = await extractForUrl(item.url, { force: true });
       if (outcome.status === "done") {
-        updateMany([
-          {
-            id: item.id,
-            patch: {
-              title: item.title ?? outcome.result.title,
-              description: outcome.result.description,
-              thumbnailUrl: outcome.result.thumbnailUrl,
-              siteName: outcome.result.siteName,
-              meta: outcome.result.meta,
-              enrichmentLevel: outcome.result.level,
-              enrichedAt: new Date().toISOString(),
-              enrichAttempts: 0,
-            },
-          },
-        ]);
+        updateMany([{ id: item.id, patch: patchFromResult(item, outcome.result) }]);
         setNotice(
           outcome.result.level === "url_only"
             ? "Nothing more found — this page hides its data"
