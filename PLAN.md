@@ -24,7 +24,7 @@ Everything runs on **$0/month**: Vercel Hobby (web + API + cron), Supabase free 
 - **Supabase free** — Postgres **500MB**, 5GB egress/mo, 500k edge function invocations, 2 active free projects. **pgvector + HNSW indexes fully available on the free tier.** Free projects pause after **1 week of inactivity** — our daily cron doubles as keep-alive. (No Storage — see the no-object-storage amendment.)
 - **Gemini API free tier** — no billing account required; limits are per project. Google no longer publishes per-model RPM/RPD numbers — check [aistudio.google.com/rate-limit](https://aistudio.google.com/rate-limit) for live values. Community-reported late-2025: `gemini-2.5-flash` ≈ 10 RPM / **250 requests/day**. At one LLM call per item, that supports ~250 saves/day. Embeddings: **`gemini-embedding-001`** with `output_dimensionality: 768` (⚠️ `text-embedding-004` is deprecated; the newer `gemini-embedding-2` is multimodal — either works, but **never mix models**: their vector spaces are incompatible).
 - **Mobile** — Expo + a **local config plugin injecting a native share target** (`ReceiverActivity` trampoline on Android; iOS later via `expo-share-extension`). `expo-share-intent` was evaluated and dropped — it opens the main app on share, which violates the no-context-switch requirement. Requires `expo prebuild` + a custom dev client — **Expo Go cannot test it**.
-- **Auth** — one shared secret (`APP_SECRET`); bearer token from the mobile app, cookie for the web UI. No user accounts in v1.
+- **Auth** — Google sign-in through Firebase, required; every person has a library of their own (since v0.9; before that, one shared `APP_SECRET`).
 
 ## System Diagram
 ```mermaid
@@ -218,7 +218,7 @@ export async function POST(req: Request) {
 - One daily cron (`/api/cron/sweep`, protected by `CRON_SECRET`) in `vercel.json` (Hobby minimum interval is once per day — sub-daily fails deployment): (a) re-runs `enrich()` for stale `pending`/`failed` items in a small batch, (b) runs a **heartbeat upsert** on Supabase so the free project never pauses (what exactly counts as "activity" isn't officially documented — a write is the safe bet).
 - If volume ever outgrows this, bolt on **Upstash QStash free (1,000 messages/day)** or **Inngest free (50,000 executions/month — note steps count individually)**; no schema changes needed.
 
-## API (all route handlers under `apps/web`, guarded by `APP_SECRET`)
+## API (all route handlers under `apps/web`; signed-in people only)
 - `POST /api/captures` — share extension, web paste form, bookmarklet. `{url?, text?}`
 - `GET /api/captures?state=&category=&q=&cursor=` — cursor-paginated feed
 - `GET|PATCH|DELETE /api/captures/:id` — detail, edit (recategorize/rename/archive), delete
@@ -241,7 +241,7 @@ linkvault/
     migrations/   # schema + pgvector + match_items() RPC
 ```
 
-Environment variables: `APP_SECRET`, `CRON_SECRET`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY` (service-role; `sb_secret_…` naming on newer projects), `GEMINI_API_KEY`, optional `YOUTUBE_API_KEY`.
+Environment variables: `FIREBASE_API_KEY`, `CRON_SECRET`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY` (service-role; `sb_secret_…` naming on newer projects), `GEMINI_API_KEY`, optional `YOUTUBE_API_KEY`.
 
 ## Mobile App
 - Expo + expo-router; screens: **Inbox** (recent, pending indicators), **Categories** grid (cover thumbnails, AI-created badge), **Category detail**, **Item detail** (thumbnail, summary, topics, `enrichment_level` chip, actions: open original / recategorize / follow-up / delete), **Search**, **Settings** (paste personal token once → `expo-secure-store`).
@@ -323,7 +323,7 @@ Decisions locked during Phase 2 (mobile). Supersede the conflicting notes above.
 
 **Backend**
 - `apps/web` Next.js App Router on Vercel Hobby = UI + API in one deploy. No Express, no worker; enrichment in `after()` (`maxDuration = 300`); daily cron requeues + Supabase heartbeat.
-- Auth: single `APP_SECRET` bearer (mobile) / cookie (web). All DB access server-side with the service-role key — **the APK carries only `APP_SECRET`**; Gemini/Supabase keys are extractable from any APK and never ship in one.
+- Auth: Google sign-in, then a token per phone. All DB access server-side with the service-role key — **the APK carries no key**; Gemini/Supabase keys are extractable from any APK and never ship in one.
 - Supabase schema as specified above (items / categories / fetch_cache / feedback_events, pgvector HNSW, hybrid search RPC).
 
 **Extraction — hybrid, device-assisted**
