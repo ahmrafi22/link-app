@@ -1,0 +1,230 @@
+:root {
+  --font-text: -apple-system, BlinkMacSystemFont, var(--font-inter), "Segoe UI", system-ui, sans-serif;
+  --font-app: var(--font-bricolage), var(--font-text);
+  --page: #f3f1ec;
+  --ink: #16141f;
+  --dim: #5d5b69;
+  --tile: #ffffff;
+  --tile-soft: #eceaf4;
+  --hairline: rgba(22, 20, 31, 0.08);
+  --glint: rgba(91, 78, 232, 0.75);
+  --night: #120c3d;
+  --nav: rgba(250, 249, 255, 0.74);
+  --nav-edge: rgba(255, 255, 255, 0.9);
+  --shadow: 0 1px 2px rgba(28, 20, 80, 0.05), 0 18px 40px -22px rgba(28, 20, 80, 0.24);
+  --gutter: max(20px, calc(50vw - 600px));
+  --slow: cubic-bezier(0.2, 0.9, 0.25, 1);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0a0a0c;
+    --ink: #f5f5f7;
+    --dim: #a2a1ad;
+    --tile: #17171b;
+    --tile-soft: #201f29;
+    --hairline: rgba(255, 255, 255, 0.09);
+    --glint: rgba(178, 167, 255, 0.85);
+    --night: #0f0a2e;
+    --nav: rgba(28, 27, 38, 0.7);
+    --nav-edge: rgba(255, 255, 255, 0.16);
+    --shadow: none;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 88px;
+  -webkit-text-size-adjust: 100%;
+}
+body {
+  margin: 0;
+  overflow-x: clip;
+  background: var(--page);
+  color: var(--ink);
+  font: 17px/1.5 var(--font-text);
+  -webkit-font-smoothing: antialiased;
+}
+h1,
+h2,
+h3,
+p,
+ol,
+ul {
+  margin: 0;
+  padding: 0;
+}
+ol,
+ul {
+  list-style: none;
+}
+h1,
+h2 {
+  font-weight: 700;
+  line-height: 1.04;
+  letter-spacing: -0.036em;
+  text-wrap: balance;
+}
+h1 {
+  font-size: clamp(42px, 5.3vw, 76px);
+}
+h2 {
+  font-size: clamp(34px, 4.3vw, 58px);
+}
+h3 {
+  text-wrap: balance;
+  font-size: 21px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+p {
+  text-wrap: pretty;
+}
+img,
+svg {
+  display: block;
+  flex: none;
+}
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+a {
+  color: inherit;
+}
+:focus-visible {
+  outline: 3px solid var(--glint);
+  outline-offset: 3px;
+}
+
+/* the bar */
+.nav {
+  position: fixed;
+  z-index: 20;
+  top: 14px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100vw - 24px);
+  padding: 6px;
+  border: 1px solid var(--nav-edge);
+  border-radius: 999px;
+  background: var(--nav);
+  -webkit-backdrop-filter: blur(22px) saturate(1.7);
+  backdrop-filter: blur(22px) saturate(1.7);
+  box-shadow: 0 10px 30px -12px rgba(12, 5, 60, 0.4);
+  font-size: 15px;
+  font-weight: 500;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+.nav a {
+  display: flex;
+  align-items: center;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  text-decoration: none;
+  transition: background 0.2s;
+}
+.nav a:hover {
+  background: var(--hairline);
+}
+.nav .nav__home {
+  gap: 9px;
+  padding-left: 5px;
+  font: 600 18px/1 var(--font-app);
+  letter-spacing: -0.4px;
+}
+.nav__home img {
+  border-radius: 9px;
+}
+.nav .nav__get {
+  background: var(--ink);
+  color: var(--page);
+  font-weight: 600;
+}
+.nav .nav__get:hover {
+  opacity: 0.86;
+  background: var(--ink);
+}
+@media (max-width: 720px) {
+  .nav {
+    width: calc(100vw - 24px);
+    justify-content: space-between;
+  }
+  .nav a:not(.nav__home, .nav__get) {
+    display: none;
+  }
+}
+
+.download {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px 24px;
+}
+.download p {
+  display: grid;
+  font-size: 15px;
+  line-height: 1.42;
+}
+.download b {
+  font-weight: 650;
+}
+
+.band {
+  padding: clamp(72px, 9vw, 132px) var(--gutter) 0;
+}
+.band__head {
+  display: grid;
+  gap: 16px;
+  max-width: 720px;
+  margin-bottom: clamp(32px, 4vw, 56px);
+}
+.band__head p {
+  max-width: 54ch;
+  font-size: clamp(18px, 1.6vw, 21px);
+  line-height: 1.45;
+  color: var(--dim);
+}
+
+/* sections rise as they scroll in, where the browser can do it without a script */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .band__head,
+    .works,
+    .tile,
+    .how li,
+    .end__get {
+      animation: rise linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 70%;
+    }
+  }
+}
+@keyframes rise {
+  from {
+    opacity: 0.2;
+    transform: translateY(56px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
