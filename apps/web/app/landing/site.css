@@ -144,9 +144,6 @@ a {
   font: 600 18px/1 var(--font-app);
   letter-spacing: -0.4px;
 }
-.nav__home img {
-  border-radius: 9px;
-}
 .nav .nav__get {
   background: var(--ink);
   color: var(--page);

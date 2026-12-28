@@ -35,7 +35,10 @@ export default async function Home() {
     <>
       <nav className="nav" aria-label="Main">
         <a className="nav__home" href="#top">
-          <img src="/icon.svg" alt="" width={30} height={30} />
+          <picture>
+            <source srcSet="/mark.svg" media="(prefers-color-scheme: dark)" />
+            <img src="/mark-on-light.svg" alt="" width={30} height={30} />
+          </picture>
           Moonstash
         </a>
         <a href="#works-with">Works with</a>
@@ -98,7 +101,7 @@ export default async function Home() {
           <Clouds bank="mid" />
           <Clouds bank="near" />
           <div className="end__get">
-            <img src="/icon.svg" alt="" width={112} height={112} />
+            <img src="/mark.svg" alt="" width={116} height={116} />
             <h2>Start your library tonight</h2>
             <Download release={release} />
           </div>
