@@ -23,7 +23,7 @@ export default function Home() {
   return (
     <main style={styles.main}>
       <div style={styles.card}>
-        <h1 style={styles.h1}>🔐 Link Vault</h1>
+        <h1 style={styles.h1}>🌙 Moonstash</h1>
         <p style={styles.p}>
           Personal capture API. The triage web UI lands in a later phase — for
           now this deployment hosts the capture endpoints.
