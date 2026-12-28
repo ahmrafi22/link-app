@@ -1,6 +1,17 @@
-# Moonstash — API
+# Moonstash — website and API
 
-Next.js (App Router) on Vercel Hobby: capture API now, triage web UI in a later phase.
+Next.js (App Router) on Vercel Hobby: the landing page at `/`, and the API the phones use.
+
+## Landing page
+
+`app/page.tsx`, with its parts in `app/landing/`. No animation library: scroll and hover are CSS, and each demo runs only while it is on screen and never for people who asked for less motion.
+
+- **Download button and version** come from GitHub (`lib/release.ts`), checked once an hour, so a new release shows up without a deploy. If GitHub is down, the page keeps the last version it found.
+- **The app's screens** are redrawn in HTML from the app's own sizes and colors (`app-ui.tsx`, `app-ui.css`). When `apps/mobile/src/lib/theme.ts` or `pocket.tsx` changes, change them too.
+- **The saves shown** are made up (`saves.ts`), with pictures drawn for the page (`public/covers`).
+- **What it says each place gives** (`works-with.tsx`) has to match `lib/enrich.ts` and `lib/transcripts.ts`.
+- **Not ours:** the button is React Bits' Specular Button (MIT + Commons Clause, notice in `specular-link.tsx`), the marks are Ionicons (MIT).
+- `app/opengraph-image.png` is a screenshot of the hero, for link previews.
 
 ## Endpoints
 
