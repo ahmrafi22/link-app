@@ -1,0 +1,322 @@
+/* the night sky: the app icon's own violet and rose, at dusk */
+.hero,
+.end {
+  position: relative;
+  overflow: hidden;
+  color: #fff;
+  isolation: isolate;
+}
+.hero {
+  min-height: max(700px, min(100svh, 980px));
+  background:
+    radial-gradient(90% 60% at 78% 92%, #ff9cc0 0, rgba(255, 128, 176, 0.6) 34%, transparent 72%),
+    linear-gradient(168deg, #170f5c 0, #2f22a6 34%, #6353ea 68%, #a58bf6 100%);
+}
+.hero__layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+.stars {
+  position: absolute;
+  inset: 0 0 auto;
+  width: 100%;
+  height: 600px;
+}
+.moon {
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.moon__dark {
+  fill: #251b6e;
+}
+.clouds {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+}
+.clouds--far {
+  height: 262px;
+}
+.clouds--mid {
+  height: 222px;
+}
+.clouds--near {
+  height: 186px;
+  bottom: -1px;
+}
+.clouds--far .cloud-lit {
+  stop-color: #e6c4f6;
+}
+.clouds--far .cloud-shade {
+  stop-color: #8f77ec;
+}
+.clouds--mid .cloud-lit {
+  stop-color: #fbe3f1;
+}
+.clouds--mid .cloud-shade {
+  stop-color: #b9a4f3;
+}
+.clouds--near .cloud-lit {
+  stop-color: #ffffff;
+}
+.clouds--near .cloud-shade {
+  stop-color: var(--page);
+}
+@media (prefers-color-scheme: dark) {
+  .clouds--far .cloud-lit {
+    stop-color: #a17fe0;
+  }
+  .clouds--far .cloud-shade {
+    stop-color: #4a37b4;
+  }
+  .clouds--mid .cloud-lit {
+    stop-color: #5b46b8;
+  }
+  .clouds--mid .cloud-shade {
+    stop-color: #251a6b;
+  }
+  .clouds--near .cloud-lit {
+    stop-color: #2a2163;
+  }
+  .clouds--near .cloud-shade {
+    stop-color: var(--page);
+  }
+}
+
+.hero {
+  --s: 0.84;
+  --stage: 600px;
+}
+.stage {
+  position: absolute;
+  top: 0;
+  right: max(0px, calc(50vw - 640px));
+  bottom: 0;
+  width: var(--stage);
+  pointer-events: none;
+  perspective: 1500px;
+}
+.hero__moon {
+  inset: 84px max(-60px, calc(50vw - 700px)) auto auto;
+  width: 640px;
+}
+.stage__phone {
+  position: absolute;
+  top: 118px;
+  left: 50%;
+  transform: translateX(-50%) rotateY(calc((var(--turn, 0) - 17) * 1deg)) rotateX(calc((var(--nod, 0) + 7) * 1deg)) rotateZ(calc(3deg - var(--turn, 0) * 0.2deg));
+  transform-style: preserve-3d;
+  will-change: transform;
+}
+.drift {
+  position: absolute;
+  will-change: transform;
+}
+.drift--a {
+  top: 128px;
+  left: 34px;
+  width: 138px;
+  rotate: -11deg;
+}
+.drift--b {
+  top: 52%;
+  right: -8px;
+  width: 134px;
+  rotate: 12deg;
+}
+.drift--c {
+  top: 50%;
+  left: -58px;
+  width: 180px;
+  rotate: -8deg;
+}
+.drift--d {
+  top: 20%;
+  right: -46px;
+  width: 162px;
+  rotate: 7deg;
+}
+.print {
+  padding: 6px;
+  border-radius: 18px;
+  background: #fff;
+  color: #1a1a1e;
+  box-shadow: 0 24px 44px -12px rgba(14, 6, 66, 0.5);
+}
+.print .cover {
+  aspect-ratio: 10 / 11;
+  border-radius: 13px;
+}
+.print span {
+  display: block;
+  overflow: hidden;
+  padding: 7px 6px 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.drift .print {
+  animation: bob 7s ease-in-out infinite alternate;
+}
+.drift--b .print,
+.drift--c .print {
+  animation-duration: 8.5s;
+  animation-delay: -4s;
+}
+@keyframes bob {
+  to {
+    transform: translateY(-13px) rotate(1.4deg);
+  }
+}
+
+.hero__text {
+  position: relative;
+  display: grid;
+  align-content: center;
+  gap: 24px;
+  width: min(580px, 44vw);
+  min-height: inherit;
+  margin-left: var(--gutter);
+  padding: 84px 0 196px;
+}
+.hero__text > p {
+  max-width: 520px;
+  font-size: clamp(18px, 1.55vw, 21px);
+  line-height: 1.48;
+  color: #e6e0ff;
+}
+.hero__text .download {
+  margin-top: 10px;
+}
+.hero .download p,
+.end .download p {
+  color: #ddd5ff;
+}
+.hero .download b,
+.end .download b {
+  color: #fff;
+}
+
+@media (max-height: 820px) and (min-width: 1000px) {
+  .hero {
+    --s: 0.74;
+  }
+  .stage__phone {
+    top: 96px;
+  }
+  .clouds--near {
+    height: 140px;
+  }
+  .hero__text {
+    padding-bottom: 160px;
+  }
+}
+@media (max-width: 1160px) {
+  .hero {
+    --s: 0.74;
+    --stage: 50vw;
+  }
+  .drift--a {
+    left: 6px;
+    width: 110px;
+  }
+  .drift--b {
+    width: 108px;
+  }
+  .drift--c {
+    left: -8px;
+    width: 146px;
+  }
+  .drift--d {
+    width: 124px;
+    right: 10px;
+  }
+  .hero__moon {
+    width: 540px;
+  }
+}
+/* one column: the words, then the phone rising out of the clouds */
+@media (max-width: 860px) {
+  .hero {
+    min-height: 0;
+    --s: 0.72;
+  }
+  .hero__text {
+    width: auto;
+    min-height: 0;
+    margin: 0 20px;
+    padding: 108px 0 0;
+    gap: 20px;
+  }
+  .hero__text::after {
+    content: "";
+    height: 640px;
+  }
+  .stage {
+    inset: auto 0 0;
+    width: min(100%, 480px);
+    height: 684px;
+    margin: 0 auto;
+  }
+  .stage__phone {
+    top: 34px;
+  }
+  .hero__moon {
+    inset: auto auto 170px 50%;
+    width: 470px;
+    margin-left: -235px;
+  }
+  .drift--a {
+    top: 40px;
+    left: 6px;
+    width: 92px;
+  }
+  .drift--b {
+    top: 330px;
+    right: -10px;
+    width: 92px;
+  }
+  .drift--c {
+    display: none;
+  }
+  .drift--d {
+    top: 60px;
+    right: -14px;
+    width: 100px;
+  }
+  .clouds--far {
+    height: 230px;
+  }
+  .clouds--mid {
+    height: 180px;
+  }
+  .clouds--near {
+    height: 130px;
+  }
+  .drift span {
+    font-size: 11px;
+  }
+}
+@media (max-width: 480px) {
+  .hero .specular,
+  .end .specular {
+    width: 100%;
+  }
+  .hero .download,
+  .end .download {
+    width: 100%;
+  }
+  .hero .download p,
+  .end .download p {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 14px;
+    font-size: 14px;
+  }
+}
