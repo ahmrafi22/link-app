@@ -1,5 +1,6 @@
 import { detectPlatform } from "./link";
 import { cap, urlHash } from "./normalize";
+import { fetchPublic } from "./public-fetch";
 import { sb, sbRows } from "./supabase";
 
 /**
@@ -46,9 +47,8 @@ async function fetchText(
   timeoutMs = STEP_TIMEOUT
 ): Promise<Fetched> {
   try {
-    const res = await fetch(url, {
+    const res = await fetchPublic(url, {
       headers,
-      redirect: "follow",
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) return { ok: false, timeout: false, status: res.status };
