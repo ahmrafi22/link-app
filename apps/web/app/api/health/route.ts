@@ -1,5 +1,5 @@
 import { aiProvider } from "@/lib/ai";
-import { appSecretConfigured, supabaseConfigured } from "@/lib/env";
+import { signInConfigured, supabaseConfigured } from "@/lib/env";
 import { sb, sbErrorMessage } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
@@ -50,7 +50,7 @@ export async function GET() {
     ok: true,
     service: "linkvault-web",
     time: new Date().toISOString(),
-    auth: appSecretConfigured() ? "configured" : "missing",
+    auth: signInConfigured() ? "google" : "missing",
     supabase,
     ai: provider ?? "not_configured",
     aiProbe,

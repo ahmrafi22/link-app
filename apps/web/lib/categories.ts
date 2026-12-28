@@ -1,9 +1,9 @@
-import { sb, sbRows } from "./supabase";
+import { sbRows, type Library } from "./supabase";
 
 export type Category = { id: string; name: string; description: string | null };
 
-export async function listCategories(): Promise<Category[] | null> {
-  return sbRows<Category>(await sb("categories?select=id,name,description&order=name.asc"));
+export async function listCategories({ db }: Library): Promise<Category[] | null> {
+  return sbRows<Category>(await db("categories?select=id,name,description&order=name.asc"));
 }
 
 /** "DIY & Crafts", "diy and crafts" and "DIY-Crafts " are one category. */
@@ -27,16 +27,17 @@ export function findCategory<T extends { name: string }>(list: T[], name: string
  * now, and again if someone else made it a moment earlier. null = database error.
  */
 export async function findOrCreateCategory(
+  library: Library,
   name: string,
   fields: { description?: string | null; color?: string | null; is_ai_created: boolean }
 ): Promise<{ category: Category; created: boolean } | null> {
-  const before = await listCategories();
+  const before = await listCategories(library);
   if (!before) return null;
   const known = findCategory(before, name);
   if (known) return { category: known, created: false };
 
   const made = await sbRows<Category>(
-    await sb("categories?on_conflict=name", {
+    await library.db("categories?on_conflict=owner_id,name", {
       method: "POST",
       headers: { Prefer: "resolution=ignore-duplicates,return=representation" },
       body: JSON.stringify({ name, ...fields }),
@@ -44,6 +45,6 @@ export async function findOrCreateCategory(
   );
   if (!made) return null;
   if (made[0]) return { category: made[0], created: true };
-  const now = findCategory((await listCategories()) ?? [], name);
+  const now = findCategory((await listCategories(library)) ?? [], name);
   return now && { category: now, created: false };
 }

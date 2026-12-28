@@ -1,25 +1,22 @@
-import { checkAuth, unauthorized } from "@/lib/auth";
+import { openLibrary } from "@/lib/auth";
 import { findOrCreateCategory } from "@/lib/categories";
-import { supabaseConfigured } from "@/lib/env";
 import { cap } from "@/lib/normalize";
-import { sb } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
 
 /** GET /api/categories — list with live item counts. */
 export async function GET(req: Request) {
-  if (!checkAuth(req)) return unauthorized();
-  if (!supabaseConfigured()) {
-    return Response.json({ error: "supabase_not_configured" }, { status: 503 });
-  }
-  const catsRes = await sb("categories?select=id,name,description,color,is_ai_created&order=name.asc");
+  const library = await openLibrary(req);
+  if (library instanceof Response) return library;
+  const { db } = library;
+  const catsRes = await db("categories?select=id,name,description,color,is_ai_created&order=name.asc");
   const cats = (await catsRes.json().catch(() => null)) as
     | Array<{ id: string; name: string; description: string | null; color: string | null; is_ai_created: boolean }>
     | null;
   if (!catsRes.ok || !cats) {
     return Response.json({ error: "db_error" }, { status: 500 });
   }
-  const countsRes = await sb("items?category_id=not.is.null&state=neq.archived&select=category_id");
+  const countsRes = await db("items?category_id=not.is.null&state=neq.archived&select=category_id");
   const rows = (await countsRes.json().catch(() => null)) as Array<{ category_id: string }> | null;
   const counts = new Map<string, number>();
   for (const r of rows ?? []) counts.set(r.category_id, (counts.get(r.category_id) ?? 0) + 1);
@@ -31,10 +28,8 @@ export async function GET(req: Request) {
 
 /** POST /api/categories — create a category manually, or get the one of that name. */
 export async function POST(req: Request) {
-  if (!checkAuth(req)) return unauthorized();
-  if (!supabaseConfigured()) {
-    return Response.json({ error: "supabase_not_configured" }, { status: 503 });
-  }
+  const library = await openLibrary(req);
+  if (library instanceof Response) return library;
   let body: Record<string, unknown>;
   try {
     body = (await req.json()) as Record<string, unknown>;
@@ -45,7 +40,7 @@ export async function POST(req: Request) {
   if (!name || name.length > 40) {
     return Response.json({ error: "name_required_40_max" }, { status: 400 });
   }
-  const result = await findOrCreateCategory(name, {
+  const result = await findOrCreateCategory(library, name, {
     description: cap(typeof body.description === "string" ? body.description : null, 200),
     color: cap(typeof body.color === "string" ? body.color : null, 20),
     is_ai_created: false,

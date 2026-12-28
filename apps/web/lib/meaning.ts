@@ -1,5 +1,5 @@
 import { aiEmbed } from "./ai";
-import { sb, sbRows } from "./supabase";
+import { sbRows, type Library } from "./supabase";
 
 /**
  * Searching by meaning: every save has an embedding, and so gets the query. The
@@ -50,25 +50,28 @@ const SAMPLE_SIZE = 60;
 const SAMPLE_MS = 10 * 60_000;
 /** With fewer saves than this there is no telling what is ordinary. */
 const SAMPLE_MIN = 8;
-let sample: { at: number; vectors: number[][] } | null = null;
+const samples = new Map<string, { at: number; vectors: number[][] }>();
+const SAMPLES_MAX = 100;
 
 /** Some of the library, picked at random: ids are random, so any order by id is. */
-async function librarySample(): Promise<number[][]> {
+async function librarySample({ owner, db }: Library): Promise<number[][]> {
+  const sample = samples.get(owner);
   if (sample && Date.now() - sample.at < SAMPLE_MS) return sample.vectors;
   const rows = await sbRows<{ embedding: unknown }>(
-    await sb(
+    await db(
       `items?select=embedding&embedding=not.is.null&state=neq.archived&order=id&limit=${SAMPLE_SIZE}`
     )
   );
   if (!rows) return sample?.vectors ?? [];
   const vectors = rows.map((r) => toVector(r.embedding)).filter((v) => v !== null);
-  sample = { at: Date.now(), vectors };
+  if (samples.size >= SAMPLES_MAX) samples.delete(samples.keys().next().value!);
+  samples.set(owner, { at: Date.now(), vectors });
   return vectors;
 }
 
 /** How similar a save has to be to `query` to stand out in this library. */
-async function standsOutAt(query: number[]): Promise<number> {
-  const all = (await librarySample()).map((v) => likeness(query, v)).sort((a, b) => a - b);
+async function standsOutAt(library: Library, query: number[]): Promise<number> {
+  const all = (await librarySample(library)).map((v) => likeness(query, v)).sort((a, b) => a - b);
   if (all.length < SAMPLE_MIN) return 0;
   const middle = all[all.length >> 1];
   // the spread of the lower half: real matches, in the upper one, don't count
@@ -81,10 +84,11 @@ async function standsOutAt(query: number[]): Promise<number> {
 
 /** Similarity of each row that is really about the query, by id. */
 export async function matchesByMeaning(
+  library: Library,
   query: number[],
   rows: { id: string; embedding: unknown }[]
 ): Promise<Map<string, number>> {
-  const bar = await standsOutAt(query);
+  const bar = await standsOutAt(library, query);
   const matches = new Map<string, number>();
   for (const row of rows) {
     const vector = toVector(row.embedding);

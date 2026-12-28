@@ -2,14 +2,13 @@ import { createHash } from "node:crypto";
 
 import { after } from "next/server";
 
-import { checkAuth, unauthorized } from "@/lib/auth";
+import { openLibrary } from "@/lib/auth";
 import { selectItems } from "@/lib/columns";
 import { enrichItem } from "@/lib/enrich";
-import { supabaseConfigured } from "@/lib/env";
 import { detectPlatform } from "@/lib/link";
-import { cap, normalizeUrl, urlHash, urlHashes } from "@/lib/normalize";
+import { cap, normalizeUrl, urlHash } from "@/lib/normalize";
 import { runContentPasses } from "@/lib/pipeline";
-import { sb, sbErrorMessage, sbRows } from "@/lib/supabase";
+import { sbErrorMessage, sbRows, type Library } from "@/lib/supabase";
 import { runUpkeep } from "@/lib/upkeep";
 
 export const dynamic = "force-dynamic";
@@ -34,7 +33,9 @@ const str = (v: unknown): string => (typeof v === "string" ? v : "");
  * Dedupes on url_hash: a link that is already there is marked as seen again.
  */
 export async function POST(req: Request) {
-  if (!checkAuth(req)) return unauthorized();
+  const library = await openLibrary(req);
+  if (library instanceof Response) return library;
+  const { db } = library;
 
   let body: Record<string, unknown>;
   try {
@@ -50,12 +51,6 @@ export async function POST(req: Request) {
   const text = str(body.text);
   if (!rawUrl && !text) {
     return Response.json({ error: "url_or_text_required" }, { status: 400 });
-  }
-  if (!supabaseConfigured()) {
-    return Response.json(
-      { error: "supabase_not_configured", hint: "set SUPABASE_URL + SUPABASE_SECRET_KEY" },
-      { status: 503 }
-    );
   }
 
   const url = rawUrl ? normalizeUrl(rawUrl) : null;
@@ -74,11 +69,11 @@ export async function POST(req: Request) {
   }
 
   if (url) {
-    const duplicate = await bumpExisting(url, capturedAt);
+    const duplicate = await bumpExisting(library, url, capturedAt);
     if (duplicate) return duplicate;
   }
   if (!url && capturedAt) {
-    const again = await sameNote(text, capturedAt);
+    const again = await sameNote(library, text, capturedAt);
     if (again) return again;
   }
   const title = cap(str(body.title) || str(clientExtracted?.title), 300);
@@ -104,16 +99,16 @@ export async function POST(req: Request) {
     ...(capturedAt ? { created_at: capturedAt, last_seen_at: capturedAt } : {}),
   };
 
-  const insert = await sb("items", {
+  const insert = await db("items", {
     method: "POST",
     headers: { Prefer: "return=representation" },
     body: JSON.stringify(row),
   });
   const inserted = (await insert.json().catch(() => null)) as Array<Record<string, unknown>> | null;
   // the phone and the share receiver can post the same link at once; the loser
-  // of that race hits the url_hash unique index and counts as a duplicate
+  // of that race hits the unique index on their link and counts as a duplicate
   if (insert.status === 409 && url) {
-    const duplicate = await bumpExisting(url, capturedAt);
+    const duplicate = await bumpExisting(library, url, capturedAt);
     if (duplicate) return duplicate;
   }
   if (!insert.ok || !inserted?.length) {
@@ -139,12 +134,16 @@ export async function POST(req: Request) {
 }
 
 /** Notes have no link to compare: the same words shared in the same second. */
-async function sameNote(text: string, capturedAt: string): Promise<Response | null> {
+async function sameNote(
+  { db }: Library,
+  text: string,
+  capturedAt: string
+): Promise<Response | null> {
   const words = cap(text, 5000);
   if (!words) return null;
   const from = Math.floor(Date.parse(capturedAt) / 1000) * 1000;
   const notes = await sbRows<{ id: string; raw_text: string | null }>(
-    await sb(
+    await db(
       `items?url=is.null&created_at=gte.${new Date(from).toISOString()}` +
         `&created_at=lt.${new Date(from + 1000).toISOString()}&select=id,raw_text`
     )
@@ -167,10 +166,13 @@ type Existing = {
  * Response for an already-saved URL (bumping seen_count), a db_error response
  * when the lookup or update fails, or null when the URL is new.
  */
-async function bumpExisting(url: string, capturedAt: string | null): Promise<Response | null> {
-  const find = await sb(
-    `items?url_hash=in.(${urlHashes(url).join(",")})` +
-      "&select=id,seen_count,created_at,last_seen_at&order=created_at.asc&limit=1"
+async function bumpExisting(
+  { db }: Library,
+  url: string,
+  capturedAt: string | null
+): Promise<Response | null> {
+  const find = await db(
+    `items?url_hash=eq.${urlHash(url)}&select=id,seen_count,created_at,last_seen_at&limit=1`
   );
   if (!find.ok) return dbError(find);
   const existing = await sbRows<Existing>(find);
@@ -187,7 +189,7 @@ async function bumpExisting(url: string, capturedAt: string | null): Promise<Res
   }
 
   const lastSeen = dup.last_seen_at ?? dup.created_at;
-  const patch = await sb(`items?id=eq.${dup.id}`, {
+  const patch = await db(`items?id=eq.${dup.id}`, {
     method: "PATCH",
     body: JSON.stringify({
       seen_count: dup.seen_count + 1,
@@ -207,18 +209,17 @@ async function dbError(res: Response): Promise<Response> {
 
 /**
  * GET /api/captures?state=&limit=&offset=&known= — newest-first feed.
- * `nextOffset` is set when the page came back full. Extra copies of a link,
- * which upkeep sets aside as archived, are left out unless asked for by state.
+ * `nextOffset` is set when the page came back full. Archived saves are left out
+ * unless asked for by state.
  *
  * `tag` names the page's content. A client that sends it back as `known` gets
  * `unchanged` instead of rows it already has, so looking for news costs a phone
  * next to nothing when there is none.
  */
 export async function GET(req: Request) {
-  if (!checkAuth(req)) return unauthorized();
-  if (!supabaseConfigured()) {
-    return Response.json({ error: "supabase_not_configured" }, { status: 503 });
-  }
+  const library = await openLibrary(req);
+  if (library instanceof Response) return library;
+  const { db } = library;
 
   const params = new URL(req.url).searchParams;
   const limitRaw = Number.parseInt(params.get("limit") ?? "50", 10);
@@ -237,7 +238,7 @@ export async function GET(req: Request) {
 
   const res = await selectItems((columns) => {
     query.set("select", `${columns},categories(id,name,color)`);
-    return sb(`items?${query.toString()}`);
+    return db(`items?${query.toString()}`);
   });
   const items = await res.json().catch(() => null);
   if (!res.ok) {
@@ -246,7 +247,7 @@ export async function GET(req: Request) {
       { status: 500 }
     );
   }
-  if (offset === 0) after(runUpkeep);
+  if (offset === 0) after(() => runUpkeep(library));
   const nextOffset = Array.isArray(items) && items.length === limit ? offset + limit : null;
   const tag = createHash("sha256").update(JSON.stringify(items)).digest("hex").slice(0, 20);
   if (params.get("known") === tag) {

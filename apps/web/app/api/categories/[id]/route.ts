@@ -1,7 +1,5 @@
-import { checkAuth, unauthorized } from "@/lib/auth";
-import { supabaseConfigured } from "@/lib/env";
+import { openLibrary } from "@/lib/auth";
 import { cap } from "@/lib/normalize";
-import { sb } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
 
@@ -11,10 +9,9 @@ type Ctx = { params: Promise<{ id: string }> };
 
 /** PATCH /api/categories/:id — rename / re-describe / recolor. */
 export async function PATCH(req: Request, ctx: Ctx) {
-  if (!checkAuth(req)) return unauthorized();
-  if (!supabaseConfigured()) {
-    return Response.json({ error: "supabase_not_configured" }, { status: 503 });
-  }
+  const library = await openLibrary(req);
+  if (library instanceof Response) return library;
+  const { db } = library;
   const { id } = await ctx.params;
   if (!UUID.test(id)) return Response.json({ error: "invalid_id" }, { status: 400 });
 
@@ -38,7 +35,7 @@ export async function PATCH(req: Request, ctx: Ctx) {
     return Response.json({ error: "nothing_to_update" }, { status: 400 });
   }
 
-  const res = await sb(`categories?id=eq.${id}`, {
+  const res = await db(`categories?id=eq.${id}`, {
     method: "PATCH",
     headers: { Prefer: "return=representation" },
     body: JSON.stringify(patch),
@@ -47,7 +44,7 @@ export async function PATCH(req: Request, ctx: Ctx) {
   if (!res.ok || !updated?.length) return Response.json({ error: "db_error" }, { status: 500 });
 
   if (typeof patch.name === "string") {
-    await sb("feedback_events", {
+    await db("feedback_events", {
       method: "POST",
       body: JSON.stringify({ kind: "rename", payload: { category_id: id, to: patch.name } }),
     });
@@ -57,15 +54,14 @@ export async function PATCH(req: Request, ctx: Ctx) {
 
 /** DELETE /api/categories/:id — remove it; items fall back to uncategorized. */
 export async function DELETE(req: Request, ctx: Ctx) {
-  if (!checkAuth(req)) return unauthorized();
-  if (!supabaseConfigured()) {
-    return Response.json({ error: "supabase_not_configured" }, { status: 503 });
-  }
+  const library = await openLibrary(req);
+  if (library instanceof Response) return library;
+  const { db } = library;
   const { id } = await ctx.params;
   if (!UUID.test(id)) return Response.json({ error: "invalid_id" }, { status: 400 });
 
   // items keep existing via ON DELETE SET NULL
-  const res = await sb(`categories?id=eq.${id}`, { method: "DELETE" });
+  const res = await db(`categories?id=eq.${id}`, { method: "DELETE" });
   if (!res.ok) return Response.json({ error: "db_error" }, { status: 500 });
   return Response.json({ ok: true });
 }

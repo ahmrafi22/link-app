@@ -1,7 +1,8 @@
 import { aiConfigured, aiEmbed, aiJson, aiVision } from "./ai";
 import { findCategory, findOrCreateCategory, listCategories, type Category } from "./categories";
 import { cap } from "./normalize";
-import { sb, sbRows } from "./supabase";
+import { fetchPublic } from "./public-fetch";
+import { ownedBy, sb, sbRows, type Library } from "./supabase";
 
 /**
  * Phase ④ — one LLM call per item (quota-friendly), exactly per PLAN.md:
@@ -32,8 +33,7 @@ export async function visionPassItem(id: string): Promise<{ done: boolean }> {
     const item = await loadItem(id);
     if (!item?.thumbnail_url || item.image_context) return { done: false };
 
-    const imgRes = await fetch(item.thumbnail_url, {
-      redirect: "follow",
+    const imgRes = await fetchPublic(item.thumbnail_url, {
       signal: AbortSignal.timeout(8000),
     });
     if (!imgRes.ok) return { done: false };
@@ -75,9 +75,11 @@ async function loadItem(id: string): Promise<Item | null> {
   return rows?.[0] ?? null;
 }
 
-async function categoriesWithCounts(): Promise<Array<Category & { count: number }>> {
-  const cats = (await listCategories()) ?? [];
-  const countsRes = await sb(
+async function categoriesWithCounts(
+  library: Library
+): Promise<Array<Category & { count: number }>> {
+  const cats = (await listCategories(library)) ?? [];
+  const countsRes = await library.db(
     "items?category_id=not.is.null&state=neq.archived&select=category_id"
   );
   const rows = await sbRows<{ category_id: string }>(countsRes);
@@ -92,8 +94,8 @@ type Correction = {
   item_title?: string | null;
 };
 
-async function recentCorrections(): Promise<string[]> {
-  const res = await sb(
+async function recentCorrections({ db }: Library): Promise<string[]> {
+  const res = await db(
     "feedback_events?kind=eq.recategorize&order=created_at.desc&limit=10&select=payload"
   );
   const rows = await sbRows<{ payload: Correction | null }>(res);
@@ -151,6 +153,9 @@ export async function aiEnrichItem(
       return { skipped: true, reason: "already_ai" };
     }
 
+    // everything the AI gets to see besides the item comes from this library
+    const library = ownedBy(item.owner_id);
+
     // 1) embed → store (needed by the related_items RPC + future search)
     const embedText = [
       item.title,
@@ -176,7 +181,7 @@ export async function aiEnrichItem(
     const neighbors: Array<{ title: string; category_id: string | null }> = [];
     let duplicateOf: string | null = null;
     if (embedding) {
-      const rel = await sb("rpc/related_items", {
+      const rel = await library.db("rpc/related_items", {
         method: "POST",
         body: JSON.stringify({ source_item: id, match_count: 8 }),
       });
@@ -202,7 +207,7 @@ export async function aiEnrichItem(
     }
 
     // 3) RAG context
-    const cats = await categoriesWithCounts();
+    const cats = await categoriesWithCounts(library);
     const context: Record<string, unknown> = {};
     context.item = {
         platform: item.platform,
@@ -223,7 +228,7 @@ export async function aiEnrichItem(
       title: n.title,
       category: cats.find((c) => c.id === n.category_id)?.name ?? null,
     }));
-    context.recent_owner_corrections = await recentCorrections();
+    context.recent_owner_corrections = await recentCorrections(library);
 
     // 4) one strict-JSON call
     const parsed = await aiJson(
@@ -274,7 +279,7 @@ export async function aiEnrichItem(
         assignedName = known.name;
       } else if (proposed && proposed.length <= 40 && confidence >= MIN_NEW) {
         const about = decision.new_category?.description;
-        const made = await findOrCreateCategory(proposed, {
+        const made = await findOrCreateCategory(library, proposed, {
           description: typeof about === "string" ? cap(about, 200) : null,
           is_ai_created: true,
         });

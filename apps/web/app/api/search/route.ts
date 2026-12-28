@@ -1,7 +1,6 @@
-import { checkAuth, unauthorized } from "@/lib/auth";
-import { supabaseConfigured } from "@/lib/env";
+import { openLibrary } from "@/lib/auth";
 import { embedQuery, matchesByMeaning } from "@/lib/meaning";
-import { sb, sbRows } from "@/lib/supabase";
+import { sbRows } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
 
@@ -25,10 +24,9 @@ type Detail = {
  * or when the AI doesn't answer, only words count.
  */
 export async function GET(req: Request) {
-  if (!checkAuth(req)) return unauthorized();
-  if (!supabaseConfigured()) {
-    return Response.json({ error: "supabase_not_configured" }, { status: 503 });
-  }
+  const library = await openLibrary(req);
+  if (library instanceof Response) return library;
+  const { db } = library;
   const params = new URL(req.url).searchParams;
   const q = (params.get("q") ?? "").trim().slice(0, 300);
   const state = params.get("state");
@@ -36,7 +34,7 @@ export async function GET(req: Request) {
 
   const embedding = await embedQuery(q);
   const found = await sbRows<Match>(
-    await sb("rpc/match_items", {
+    await db("rpc/match_items", {
       method: "POST",
       body: JSON.stringify({
         query_text: q,
@@ -52,11 +50,11 @@ export async function GET(req: Request) {
 
   const these = `id=in.(${found.map((r) => `"${r.id}"`).join(",")})`;
   const [details, worded] = await Promise.all([
-    sb(`items?select=id,state,categories(name)${embedding ? ",embedding" : ""}&${these}`).then(
+    db(`items?select=id,state,categories(name)${embedding ? ",embedding" : ""}&${these}`).then(
       (res) => sbRows<Detail>(res)
     ),
     embedding
-      ? sb(`items?select=id&${these}&search_tsv=wfts(english).${encodeURIComponent(q)}`).then(
+      ? db(`items?select=id&${these}&search_tsv=wfts(english).${encodeURIComponent(q)}`).then(
           (res) => sbRows<{ id: string }>(res)
         )
       : null,
@@ -64,6 +62,7 @@ export async function GET(req: Request) {
   const detailOf = new Map(details?.map((d) => [d.id, d]));
   const byMeaning = embedding
     ? await matchesByMeaning(
+        library,
         embedding,
         (details ?? []).map((d) => ({ id: d.id, embedding: d.embedding }))
       )
@@ -73,7 +72,7 @@ export async function GET(req: Request) {
 
   const items = found.flatMap((row) => {
     const detail = detailOf.get(row.id);
-    // the RPC doesn't know about extra copies of a link that upkeep set aside
+    // archived saves only show up when asked for
     if (detail?.state === "archived" && state !== "archived") return [];
     const words = byWords?.has(row.id) ?? true;
     const similarity = byMeaning.get(row.id) ?? null;

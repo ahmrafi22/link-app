@@ -1,6 +1,5 @@
-import { checkAuth, unauthorized } from "@/lib/auth";
-import { supabaseConfigured } from "@/lib/env";
-import { sb, sbErrorMessage } from "@/lib/supabase";
+import { openLibrary } from "@/lib/auth";
+import { sbErrorMessage } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
 
@@ -15,10 +14,9 @@ export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  if (!checkAuth(req)) return unauthorized();
-  if (!supabaseConfigured()) {
-    return Response.json({ error: "supabase_not_configured" }, { status: 503 });
-  }
+  const library = await openLibrary(req);
+  if (library instanceof Response) return library;
+  const { db } = library;
   const { id: fromId } = await params;
   if (!UUID.test(fromId)) return Response.json({ error: "invalid_id" }, { status: 400 });
 
@@ -33,7 +31,7 @@ export async function POST(
     return Response.json({ error: "invalid_into" }, { status: 400 });
   }
 
-  const namesRes = await sb(
+  const namesRes = await db(
     `categories?id=in.("${fromId}","${intoId}")&select=id,name`
   );
   const names = (await namesRes.json().catch(() => null)) as
@@ -46,7 +44,7 @@ export async function POST(
   const from = names.find((n) => n.id === fromId)!;
   const into = names.find((n) => n.id === intoId)!;
 
-  const move = await sb(`items?category_id=eq.${fromId}`, {
+  const move = await db(`items?category_id=eq.${fromId}`, {
     method: "PATCH",
     body: JSON.stringify({ category_id: intoId }),
   });
@@ -56,10 +54,10 @@ export async function POST(
       { status: 500 }
     );
   }
-  const del = await sb(`categories?id=eq.${fromId}`, { method: "DELETE" });
+  const del = await db(`categories?id=eq.${fromId}`, { method: "DELETE" });
   if (!del.ok) return Response.json({ error: "db_error" }, { status: 500 });
 
-  await sb("feedback_events", {
+  await db("feedback_events", {
     method: "POST",
     body: JSON.stringify({
       kind: "merge",

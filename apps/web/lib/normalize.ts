@@ -42,22 +42,6 @@ export function urlHash(url: string): string {
   return sha256(linkKey(url) ?? url);
 }
 
-/**
- * Every hash a link may be stored under. Rows saved before linkKey existed are
- * keyed by their exact address, with or without www and a closing slash, until
- * upkeep has gone over them.
- */
-export function urlHashes(url: string): string[] {
-  const [, scheme, host, path, query] =
-    /^(https?:\/\/)(?:www\.)?([^/?#]+)([^?#]*?)\/*(\?.*)?$/i.exec(url) ?? [];
-  const forms = host
-    ? ["", "www."].flatMap((www) =>
-        ["", "/"].map((slash) => `${scheme}${www}${host}${path}${slash}${query ?? ""}`)
-      )
-    : [];
-  return [...new Set([urlHash(url), ...[url, ...forms].map(sha256)])];
-}
-
 export function cap(s: string | null | undefined, max: number): string | null {
   if (!s) return null;
   const t = s.trim();

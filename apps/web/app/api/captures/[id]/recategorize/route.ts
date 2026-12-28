@@ -1,7 +1,5 @@
-import { checkAuth, unauthorized } from "@/lib/auth";
-import { mainItemId } from "@/lib/copies";
-import { supabaseConfigured } from "@/lib/env";
-import { sb, sbErrorMessage, sbRows } from "@/lib/supabase";
+import { openLibrary } from "@/lib/auth";
+import { sbErrorMessage, sbRows } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
 
@@ -18,12 +16,11 @@ export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  if (!checkAuth(req)) return unauthorized();
-  if (!supabaseConfigured()) {
-    return Response.json({ error: "supabase_not_configured" }, { status: 503 });
-  }
-  const { id: asked } = await params;
-  if (!UUID.test(asked)) return Response.json({ error: "invalid_id" }, { status: 400 });
+  const library = await openLibrary(req);
+  if (library instanceof Response) return library;
+  const { db } = library;
+  const { id } = await params;
+  if (!UUID.test(id)) return Response.json({ error: "invalid_id" }, { status: 400 });
 
   let body: Record<string, unknown>;
   try {
@@ -38,7 +35,7 @@ export async function POST(
 
   let categoryName: string | null = null;
   if (categoryId) {
-    const catRes = await sb(`categories?id=eq.${categoryId}&select=name&limit=1`);
+    const catRes = await db(`categories?id=eq.${categoryId}&select=name&limit=1`);
     const cats = (await catRes.json().catch(() => null)) as Array<{ name: string }> | null;
     if (!catRes.ok || !cats) return Response.json({ error: "db_error" }, { status: 500 });
     if (!cats.length) {
@@ -47,17 +44,14 @@ export async function POST(
     categoryName = cats[0].name;
   }
 
-  const id = await mainItemId(asked);
-  if (!id) return Response.json({ error: "db_error" }, { status: 500 });
-
   // what the item was and where it sat, so the correction teaches the AI something
   const before = await sbRows<{ title: string | null; categories: { name: string } | null }>(
-    await sb(`items?id=eq.${id}&select=title,categories(name)&limit=1`)
+    await db(`items?id=eq.${id}&select=title,categories(name)&limit=1`)
   );
   if (!before) return Response.json({ error: "db_error" }, { status: 500 });
   if (!before.length) return Response.json({ error: "not_found" }, { status: 404 });
 
-  const patch = await sb(`items?id=eq.${id}`, {
+  const patch = await db(`items?id=eq.${id}`, {
     method: "PATCH",
     body: JSON.stringify({
       category_id: categoryId,
@@ -72,7 +66,7 @@ export async function POST(
     );
   }
 
-  await sb("feedback_events", {
+  await db("feedback_events", {
     method: "POST",
     body: JSON.stringify({
       item_id: id,

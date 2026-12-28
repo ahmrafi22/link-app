@@ -1,10 +1,8 @@
-import { checkAuth, unauthorized } from "@/lib/auth";
+import { openLibrary } from "@/lib/auth";
 import { selectItems } from "@/lib/columns";
-import { mainItemId } from "@/lib/copies";
 import { enrichItem } from "@/lib/enrich";
-import { supabaseConfigured } from "@/lib/env";
 import { runContentPasses } from "@/lib/pipeline";
-import { sb, sbErrorMessage } from "@/lib/supabase";
+import { sbErrorMessage, sbRows } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
 // text/metadata waterfall is bounded (~3 fetch steps × 6 s); the IG audio
@@ -20,17 +18,18 @@ export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  if (!checkAuth(req)) return unauthorized();
-  const { id: asked } = await params;
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(asked)) {
+  const library = await openLibrary(req);
+  if (library instanceof Response) return library;
+  const { db } = library;
+  const { id } = await params;
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
     return Response.json({ error: "invalid_id" }, { status: 400 });
   }
-  if (!supabaseConfigured()) {
-    return Response.json({ error: "supabase_not_configured" }, { status: 503 });
-  }
 
-  const id = await mainItemId(asked);
-  if (!id) return Response.json({ error: "db_error" }, { status: 500 });
+  // the passes below go by id alone, so whose it is gets settled here
+  const mine = await sbRows(await db(`items?id=eq.${id}&select=id&limit=1`));
+  if (!mine) return Response.json({ error: "db_error" }, { status: 500 });
+  if (!mine.length) return Response.json({ error: "not_found" }, { status: 404 });
 
   let result: { level: string; status: string } | null;
   try {
@@ -46,7 +45,7 @@ export async function POST(
   await runContentPasses(id, { force: true });
 
   const res = await selectItems((columns) =>
-    sb(`items?id=eq.${id}&select=${columns},categories(id,name,color)&limit=1`)
+    db(`items?id=eq.${id}&select=${columns},categories(id,name,color)&limit=1`)
   );
   const rows = (await res.json().catch(() => null)) as Array<Record<string, unknown>> | null;
   if (!res.ok || !rows?.length) {
