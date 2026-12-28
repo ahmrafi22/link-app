@@ -24,3 +24,6 @@ android/
 *.jks
 *.keystore
 *.p12
+
+# not a secret, but nothing in here needs it
+google-services.json
