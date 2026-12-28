@@ -3,10 +3,17 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Directory, File, Paths } from "expo-file-system";
 import { Platform } from "react-native";
 
+import { getAccount, libraryFolder, own } from "./account";
 import { detectPlatform, linkKey } from "./link";
 import { reconcile } from "./reconcile";
 import { joinTwins, later, relink } from "./twins";
-import { addMissing, readVaultFile, writeVaultFile, type TextFiles } from "./vault-file";
+import {
+  addMissing,
+  clearVaultFile,
+  readVaultFile,
+  writeVaultFile,
+  type TextFiles,
+} from "./vault-file";
 
 /**
  * Where saves lived up to v0.6.1. AsyncStorage on Android is one SQLite file
@@ -118,19 +125,24 @@ function makeId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-const files: TextFiles = (() => {
-  const file = (name: string) => new File(Paths.document, "vault", name);
+function filesIn(folder: string): TextFiles {
+  const file = (name: string) => new File(Paths.document, folder, name);
   return {
     exists: (name) => file(name).exists,
     read: (name) => file(name).text(),
     write: (name, text) => {
-      const dir = new Directory(Paths.document, "vault");
+      const dir = new Directory(Paths.document, folder);
       if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
       file(name).write(text);
     },
     move: (from, to) => file(from).move(file(to), { overwrite: true }),
+    remove: (name) => file(name).delete(),
   };
-})();
+}
+
+const files = filesIn(libraryFolder);
+/** Saves from before there were accounts, for the first one to sign in. */
+const unclaimed = filesIn("vault");
 
 /** Fill in fields added after a save was stored. */
 function backfill(item: Partial<VaultItem>): VaultItem {
@@ -189,7 +201,7 @@ export function useStorageProblem(): StorageProblem | null {
 
 /** Raise it when lib/link.ts changes, and stored saves are gone over once more. */
 const LINK_RULES = "1";
-const LINK_RULES_KEY = "linkvault.linkrules.v1";
+const LINK_RULES_KEY = own("linkvault.linkrules.v1");
 
 /**
  * Bring saves made under older rules in line with today's: the right platform,
@@ -217,36 +229,61 @@ async function refile(items: VaultItem[]): Promise<VaultItem[]> {
 let current: VaultItem[] | null = null;
 let loading: Promise<VaultItem[]> | null = null;
 
-async function readStored(): Promise<VaultItem[]> {
-  let items: VaultItem[] = [];
-  if (Platform.OS !== "web") {
-    const stored = await readVaultFile<Partial<VaultItem>>(files);
-    items = (stored.items ?? []).map(backfill);
-    if (stored.damaged) setProblem("unreadable");
-  }
+async function readFrom(folder: TextFiles): Promise<VaultItem[]> {
+  const stored = await readVaultFile<Partial<VaultItem>>(folder);
+  if (stored.damaged) setProblem("unreadable");
+  return (stored.items ?? []).map(backfill);
+}
 
-  // The old location. After the move it is empty, and this costs one lookup.
-  let old: unknown = null;
+/** The old location. After the move it is empty, and this costs one lookup. */
+async function readOld(): Promise<VaultItem[] | null> {
   try {
     const raw = await AsyncStorage.getItem(STORAGE_KEY);
-    old = raw ? JSON.parse(raw) : null;
+    const old: unknown = raw ? JSON.parse(raw) : null;
+    return Array.isArray(old) ? (old as Partial<VaultItem>[]).map(backfill) : null;
   } catch {
     // too big for Android to read back, or corrupted: leave it where it is, so
     // nothing is lost for good, and try again on the next start
     setProblem("unreadable");
+    return null;
   }
-  if (!Array.isArray(old)) return items;
-  items = sortItems(addMissing(items, (old as Partial<VaultItem>[]).map(backfill)));
-  if (Platform.OS !== "web") {
-    try {
-      await writeVaultFile(files, items);
-      // only once the file holds them
-      await AsyncStorage.removeItem(STORAGE_KEY);
-    } catch {
-      setProblem("unsaved");
-    }
+}
+
+/** A save as if it had just been made here: whatever server knew it, this one doesn't. */
+const unsent = (item: VaultItem): VaultItem => ({
+  ...item,
+  serverId: null,
+  syncedAt: null,
+  serverStatus: null,
+  categoryId: null,
+});
+
+async function readStored(): Promise<VaultItem[]> {
+  const old = await readOld();
+  if (Platform.OS === "web") return sortItems(old ?? []);
+
+  const items = await readFrom(files);
+  const waiting = getAccount() ? await readFrom(unclaimed) : [];
+  if (!old && waiting.length === 0) return items;
+
+  const ids = new Set(items.map((i) => i.id));
+  const next = sortItems(
+    getAccount()
+      ? joinTwins([
+          ...items,
+          ...addMissing(waiting, old ?? []).filter((i) => !ids.has(i.id)).map(unsent),
+        ])
+      : addMissing(items, old ?? [])
+  );
+  try {
+    await writeVaultFile(files, next);
+    // only once the file holds them
+    if (old) await AsyncStorage.removeItem(STORAGE_KEY);
+    if (waiting.length > 0) clearVaultFile(unclaimed);
+  } catch {
+    setProblem("unsaved");
   }
-  return items;
+  return next;
 }
 
 /** Every save, newest first. Reads storage once per app start. */

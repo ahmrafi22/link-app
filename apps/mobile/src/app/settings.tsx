@@ -2,114 +2,58 @@ import Ionicons, { type IoniconsIconName } from "@react-native-vector-icons/ioni
 import Constants from "expo-constants";
 import { router } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { IconButton } from "@/components/cards";
-import { clearApiConfig, getApiConfig, saveApiConfig, testConnection } from "@/lib/api";
+import { GoogleButton } from "@/components/google-button";
+import { ActionSheet } from "@/components/sheet";
+import { getAccount } from "@/lib/account";
+import { getApiConfig } from "@/lib/api";
 import { reconcile } from "@/lib/reconcile";
-import { changesStored, loadItems, saveItems, sortItems } from "@/lib/store";
+import { signOutOfGoogle } from "@/lib/sign-in";
+import { changesStored, loadItems, saveItems, sortItems, type VaultItem } from "@/lib/store";
 import { noteItemDeleted, rememberFeed, syncVault } from "@/lib/sync";
 import { fonts, useTheme, type ThemeColors } from "@/lib/theme";
+
+const saves = (n: number) => `${n} ${n === 1 ? "save" : "saves"}`;
 
 export default function SettingsScreen() {
   const c = useTheme();
   const styles = useMemo(() => StyleSheet.create(createStyles(c)), [c]);
 
-  const [apiBase, setApiBase] = useState("");
-  const [appSecret, setAppSecret] = useState("");
-  const [hadConfig, setHadConfig] = useState<boolean | null>(null);
+  // an account the server has forgotten this phone for has to sign in again
+  const [signedIn, setSignedIn] = useState(() => getApiConfig() !== null);
   const [busy, setBusy] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const [result, setResult] = useState<string | null>(null);
-  const [formOpen, setFormOpen] = useState(false);
   const [counts, setCounts] = useState<{ total: number; waiting: number } | null>(null);
 
-  const refreshCounts = useCallback(async () => {
-    const items = await loadItems();
+  const count = useCallback((items: VaultItem[]) => {
     setCounts({ total: items.length, waiting: items.filter((i) => !i.serverId).length });
   }, []);
 
   useEffect(() => {
-    void (async () => {
-      await refreshCounts();
-      const config = await getApiConfig();
-      if (config) {
-        setApiBase(config.apiBase);
-        setAppSecret(config.appSecret);
-        setHadConfig(true);
-      } else {
-        setHadConfig(false);
-      }
-    })();
-  }, [refreshCounts]);
+    void loadItems().then(count);
+  }, [count]);
 
   const flashResult = useCallback((text: string) => {
     setResult(text);
     setTimeout(() => setResult(null), 4000);
   }, []);
 
-  const onSave = useCallback(async () => {
-    const base = apiBase.trim();
-    const secret = appSecret.trim();
-    if (!base || !secret) {
-      flashResult("Both the URL and the secret are needed");
-      return;
-    }
-    setBusy(true);
-    try {
-      await saveApiConfig({ apiBase: base, appSecret: secret });
-      const health = await testConnection({ apiBase: base, appSecret: secret });
-      if ("ok" in health && health.ok) {
-        setHadConfig(true);
-        setFormOpen(false);
-        flashResult(
-          `Saved — server reachable · db: ${health.supabase}${
-            health.auth === "missing" ? " · ⚠ server has no APP_SECRET set" : ""
-          }`
-        );
-      } else {
-        const err = health as { ok: false; error: string };
-        setHadConfig(true);
-        flashResult(`Saved, but test failed: ${err.error}`);
-      }
-    } finally {
-      setBusy(false);
-    }
-  }, [apiBase, appSecret, flashResult]);
-
-  const onDisconnect = useCallback(async () => {
-    await clearApiConfig();
-    setApiBase("");
-    setAppSecret("");
-    setHadConfig(false);
-    flashResult("Disconnected — items stay on this phone");
-  }, [flashResult]);
-
   const onSyncNow = useCallback(async () => {
     setBusy(true);
     try {
       const base = await loadItems();
       const res = await syncVault(base, { forcePull: true, wholeFeed: true });
-      if ("skipped" in res && res.skipped) {
-        flashResult("No server configured yet");
-        return;
-      }
-      if (!("next" in res)) return;
+      if ("skipped" in res) return;
       // the background sync may have changed the list while this one ran
       const { items, orphans } = reconcile(base, res.next, await loadItems());
       await saveItems(sortItems(items));
       for (const item of orphans) await noteItemDeleted(item);
       if (await changesStored()) await rememberFeed(res.seen);
-      await refreshCounts();
+      count(await loadItems());
       const parts: string[] = [];
       if (res.uploaded) parts.push(`↑${res.uploaded} uploaded`);
       if (res.pulled) parts.push(`↓${res.pulled} downloaded`);
@@ -117,153 +61,137 @@ export default function SettingsScreen() {
       if (res.failed) parts.push("couldn't reach the server for everything, will retry");
       flashResult(parts.length > 0 ? parts.join(" · ") : "Everything already in sync");
     } finally {
+      setSignedIn(getApiConfig() !== null);
       setBusy(false);
     }
-  }, [flashResult, refreshCounts]);
+  }, [count, flashResult]);
+
+  const onSignOut = useCallback(async () => {
+    setBusy(true);
+    await signOutOfGoogle();
+  }, []);
 
   const status: { icon: IoniconsIconName; title: string; body: string } | null =
-    hadConfig === null || counts === null
+    counts === null
       ? null
-      : !hadConfig
+      : !signedIn
         ? {
-            icon: "phone-portrait-outline",
-            title: "Only on this phone",
-            body: "Connect your server to back up your saves and get summaries.",
+            icon: "log-in-outline",
+            title: "Sign in again",
+            body: "This phone was signed out. Your saves are still here, and sync once you’re back in.",
           }
         : counts.waiting > 0
           ? {
               icon: "cloud-upload-outline",
-              title: `${counts.waiting} ${counts.waiting === 1 ? "save" : "saves"} waiting to upload`,
-              body: "They upload by themselves the next time the server answers.",
+              title: `${saves(counts.waiting)} waiting to upload`,
+              body: "They upload by themselves the next time you’re online.",
             }
           : {
               icon: "cloud-done-outline",
               title: "All backed up",
-              body: `${counts.total} ${counts.total === 1 ? "save" : "saves"} on this phone and your server.`,
+              body: `${saves(counts.total)} on this phone and in your account.`,
             };
-  // once connected, the address and secret are out of the way until asked for
-  const showForm = hadConfig === false || formOpen;
 
   return (
     <SafeAreaView style={styles.safe} edges={["top", "left", "right", "bottom"]}>
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-      >
-        <View style={styles.header}>
-          <IconButton icon="chevron-back" label="Back" color={c.text} onPress={() => router.back()} />
-          <Text style={styles.title}>Settings</Text>
+      <View style={styles.header}>
+        <IconButton icon="chevron-back" label="Back" color={c.text} onPress={() => router.back()} />
+        <Text style={styles.title}>Settings</Text>
+      </View>
+
+      <ScrollView style={styles.flex} contentContainerStyle={styles.body}>
+        <Who styles={styles} />
+
+        {status && (
+          <View style={styles.status}>
+            <Ionicons name={status.icon} size={26} color={c.accent} />
+            <View style={styles.flex}>
+              <Text style={styles.statusTitle}>{status.title}</Text>
+              <Text style={styles.hint}>{status.body}</Text>
+            </View>
+          </View>
+        )}
+
+        {signedIn ? (
+          <Pressable
+            style={({ pressed }) => [styles.btn, styles.primaryBtn, (pressed || busy) && styles.faded]}
+            onPress={() => void onSyncNow()}
+            disabled={busy}
+            accessibilityRole="button"
+          >
+            <Text style={styles.primaryBtnText}>{busy ? "Working…" : "Sync now"}</Text>
+          </Pressable>
+        ) : (
+          <GoogleButton />
+        )}
+
+        {result && <Text style={styles.result}>{result}</Text>}
+
+        <View style={styles.rows}>
+          <Row
+            icon="pulse-outline"
+            label="Diagnostics"
+            trailing="chevron-forward"
+            onPress={() => router.push("/diagnostics")}
+            styles={styles}
+            c={c}
+          />
+          <Row
+            icon="log-out-outline"
+            label="Sign out"
+            onPress={() => setLeaving(true)}
+            styles={styles}
+            c={c}
+          />
         </View>
 
-        <ScrollView
-          style={styles.flex}
-          contentContainerStyle={styles.body}
-          keyboardShouldPersistTaps="handled"
-        >
-          {status && (
-            <View style={styles.status}>
-              <Ionicons name={status.icon} size={26} color={c.accent} />
-              <View style={styles.flex}>
-                <Text style={styles.statusTitle}>{status.title}</Text>
-                <Text style={styles.hint}>{status.body}</Text>
-              </View>
-            </View>
-          )}
+        <Text style={styles.footer}>
+          Everything is saved on this phone first. Stars stay on this phone.{"\n"}
+          Moonstash {Constants.expoConfig?.version ?? ""}
+        </Text>
+      </ScrollView>
 
-          {hadConfig && (
-            <Pressable
-              style={({ pressed }) => [styles.btn, styles.primaryBtn, (pressed || busy) && styles.faded]}
-              onPress={() => void onSyncNow()}
-              disabled={busy}
-              accessibilityRole="button"
-            >
-              <Text style={styles.primaryBtnText}>{busy ? "Working…" : "Sync now"}</Text>
-            </Pressable>
-          )}
-
-          {result && <Text style={styles.result}>{result}</Text>}
-
-          <View style={styles.rows}>
-            {hadConfig && (
-              <Row
-                icon="cloud-outline"
-                label="Server connection"
-                trailing={formOpen ? "chevron-up" : "chevron-down"}
-                onPress={() => setFormOpen((v) => !v)}
-                styles={styles}
-                c={c}
-              />
-            )}
-            {showForm && (
-              <View style={styles.form}>
-                <Text style={styles.label}>Server address</Text>
-                <TextInput
-                  style={styles.input}
-                  value={apiBase}
-                  onChangeText={setApiBase}
-                  placeholder="https://your-app.vercel.app"
-                  placeholderTextColor={c.dim}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  keyboardType="url"
-                />
-                <Text style={styles.label}>Secret (APP_SECRET)</Text>
-                <TextInput
-                  style={[styles.input, styles.secret]}
-                  value={appSecret}
-                  onChangeText={setAppSecret}
-                  placeholder="The secret from your server"
-                  placeholderTextColor={c.dim}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  spellCheck={false}
-                />
-                <Text style={styles.hint}>Both are kept in this phone’s secure storage.</Text>
-                <View style={styles.btnRow}>
-                  <Pressable
-                    style={({ pressed }) => [
-                      styles.btn,
-                      hadConfig ? null : styles.primaryBtn,
-                      (pressed || busy) && styles.faded,
-                    ]}
-                    onPress={() => void onSave()}
-                    disabled={busy}
-                    accessibilityRole="button"
-                  >
-                    <Text style={hadConfig ? styles.btnText : styles.primaryBtnText}>
-                      {busy ? "Checking…" : "Save and test"}
-                    </Text>
-                  </Pressable>
-                  {hadConfig && (
-                    <Pressable
-                      style={({ pressed }) => [styles.btn, (pressed || busy) && styles.faded]}
-                      onPress={() => void onDisconnect()}
-                      disabled={busy}
-                      accessibilityRole="button"
-                    >
-                      <Text style={styles.dangerBtnText}>Disconnect</Text>
-                    </Pressable>
-                  )}
-                </View>
-              </View>
-            )}
-            <Row
-              icon="pulse-outline"
-              label="Diagnostics"
-              trailing="chevron-forward"
-              onPress={() => router.push("/diagnostics")}
-              styles={styles}
-              c={c}
-            />
-          </View>
-
-          <Text style={styles.footer}>
-            Everything is saved on this phone first. Stars stay on this phone.{"\n"}
-            Moonstash {Constants.expoConfig?.version ?? ""}
-          </Text>
-        </ScrollView>
-      </KeyboardAvoidingView>
+      <ActionSheet
+        title={leaving ? "Sign out" : null}
+        note={
+          counts?.waiting
+            ? `${saves(counts.waiting)} not uploaded yet will wait on this phone until you sign in again.`
+            : "Your saves stay in your account."
+        }
+        onClose={() => setLeaving(false)}
+        actions={[
+          { icon: "log-out-outline", label: "Sign out", destructive: true, onPress: () => void onSignOut() },
+        ]}
+      />
     </SafeAreaView>
+  );
+}
+
+/** The signed-in person, as Google knows them. */
+function Who({ styles }: { styles: ReturnType<typeof createStyles> }) {
+  const person = getAccount();
+  if (!person) return null;
+  const name = person.name ?? person.email ?? "Signed in";
+  return (
+    <View style={styles.person}>
+      {person.photo ? (
+        <Image source={{ uri: person.photo }} style={styles.photo} />
+      ) : (
+        <View style={[styles.photo, styles.initial]}>
+          <Text style={styles.initialText}>{name.slice(0, 1).toUpperCase()}</Text>
+        </View>
+      )}
+      <View style={styles.flex}>
+        <Text style={styles.statusTitle} numberOfLines={1}>
+          {name}
+        </Text>
+        {person.email && person.email !== name && (
+          <Text style={styles.hint} numberOfLines={1}>
+            {person.email}
+          </Text>
+        )}
+      </View>
+    </View>
   );
 }
 
@@ -277,7 +205,7 @@ function Row({
 }: {
   icon: IoniconsIconName;
   label: string;
-  trailing: IoniconsIconName;
+  trailing?: IoniconsIconName;
   onPress: () => void;
   styles: ReturnType<typeof createStyles>;
   c: ThemeColors;
@@ -290,7 +218,7 @@ function Row({
     >
       <Ionicons name={icon} size={20} color={c.dim} />
       <Text style={styles.rowLabel}>{label}</Text>
-      <Ionicons name={trailing} size={17} color={c.dim} />
+      {trailing && <Ionicons name={trailing} size={17} color={c.dim} />}
     </Pressable>
   );
 }
@@ -316,6 +244,10 @@ function createStyles(c: ThemeColors) {
       flex: 1,
     },
     body: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 32, gap: 16 },
+    person: { flexDirection: "row", alignItems: "center", gap: 14 },
+    photo: { width: 56, height: 56, borderRadius: 28, backgroundColor: c.accentSoft },
+    initial: { alignItems: "center", justifyContent: "center" },
+    initialText: { fontFamily: fonts.heading, fontSize: 24, color: c.accent },
     status: { flexDirection: "row", alignItems: "center", gap: 16 },
     statusTitle: {
       fontFamily: fonts.heading,
@@ -335,23 +267,6 @@ function createStyles(c: ThemeColors) {
       borderBottomColor: c.line,
     },
     rowLabel: { flex: 1, fontSize: 16, color: c.text },
-    form: {
-      paddingVertical: 14,
-      gap: 8,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: c.line,
-    },
-    label: { fontSize: 14, fontWeight: "600", color: c.text, marginTop: 4 },
-    input: {
-      backgroundColor: c.surfaceAlt,
-      borderRadius: 14,
-      paddingHorizontal: 14,
-      paddingVertical: 12,
-      fontSize: 15,
-      color: c.text,
-    },
-    secret: { fontSize: 13 },
-    btnRow: { flexDirection: "row", flexWrap: "wrap", gap: 10, marginTop: 6 },
     btn: {
       height: 48,
       borderRadius: 24,
@@ -360,10 +275,8 @@ function createStyles(c: ThemeColors) {
       alignItems: "center",
       justifyContent: "center",
     },
-    btnText: { color: c.text, fontWeight: "600", fontSize: 15 },
     primaryBtn: { backgroundColor: c.accentFill },
     primaryBtnText: { color: "#FFFFFF", fontWeight: "700", fontSize: 15 },
-    dangerBtnText: { color: c.danger, fontWeight: "600", fontSize: 15 },
     faded: { opacity: 0.6 },
     result: { fontSize: 14, lineHeight: 20, color: c.text },
     footer: { fontSize: 13, lineHeight: 20, color: c.dim },

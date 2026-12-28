@@ -8,7 +8,7 @@ import type { VaultItem } from "./store";
  * Searching by meaning: "cheap places to eat in Japan" finds a ramen video that
  * uses none of those words. The server knows what each save is about; the phone
  * asks once typing has paused, and shows the answer next to its own matches.
- * Offline or without a server there simply is no answer.
+ * Offline or without an account there simply is no answer.
  */
 const PAUSE_MS = 500;
 const MOST_SIMILAR = 8;
@@ -21,7 +21,7 @@ const ANSWERS_MAX = 50;
 async function ask(question: string): Promise<string[]> {
   const known = answers.get(question);
   if (known) return known;
-  const config = await getApiConfig();
+  const config = getApiConfig();
   if (!config) return [];
   const answer = await searchCaptures(config, question);
   if (!answer.ok) return [];

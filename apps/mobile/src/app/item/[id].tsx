@@ -137,7 +137,7 @@ export default function ItemDetailScreen() {
     setRelated(null);
     void (async () => {
       if (!item?.serverId) return;
-      const config = await getApiConfig();
+      const config = getApiConfig();
       if (!config) return;
       const r = await relatedCaptures(config, item.serverId);
       if (alive && r.ok && r.items.length > 0) setRelated(r.items);
@@ -188,9 +188,9 @@ export default function ItemDetailScreen() {
     if (!item?.serverId || retrying) return;
     setRetrying(true);
     try {
-      const config = await getApiConfig();
+      const config = getApiConfig();
       if (!config) {
-        setNotice("Connect a server in Settings first");
+        setNotice("Sign in first, in Settings");
         return;
       }
       const r = await retryCapture(config, item.serverId);
@@ -212,9 +212,9 @@ export default function ItemDetailScreen() {
   }, [item, retrying, updateMany]);
 
   const openPicker = useCallback(async () => {
-    const config = await getApiConfig();
+    const config = getApiConfig();
     if (!config) {
-      setNotice("Connect a server in Settings first");
+      setNotice("Sign in first, in Settings");
       return;
     }
     setCatBusy(true);
@@ -232,9 +232,9 @@ export default function ItemDetailScreen() {
   const applyCategory = useCallback(
     async (categoryId: string | null, categoryName: string | null) => {
       if (!item?.serverId) return;
-      const config = await getApiConfig();
+      const config = getApiConfig();
       if (!config) {
-        setNotice("Connect a server in Settings first");
+        setNotice("Sign in first, in Settings");
         return;
       }
       setCatBusy(true);
@@ -257,7 +257,7 @@ export default function ItemDetailScreen() {
     const name = newCat.trim();
     if (!name || catBusy || !item?.serverId) return;
     setCatBusy(true);
-    const config = await getApiConfig();
+    const config = getApiConfig();
     if (!config) {
       setCatBusy(false);
       return;

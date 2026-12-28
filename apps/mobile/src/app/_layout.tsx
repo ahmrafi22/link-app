@@ -6,7 +6,11 @@ import { StatusBar } from "expo-status-bar";
 import { StyleSheet, Text, View, useColorScheme } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 
+import { getAccount } from "@/lib/account";
 import { theme } from "@/lib/theme";
+
+// Settled when the app starts: signing in or out restarts it (lib/account.ts)
+const signedIn = getAccount() !== null;
 
 // Do NOT call SplashScreen.preventAutoHideAsync() here: expo-router hides the
 // splash itself once the root navigation is ready, but an explicit prevent
@@ -49,7 +53,19 @@ export default function RootLayout() {
             animation: "fade_from_bottom",
             animationDuration: 260,
           }}
-        />
+        >
+          {/* every screen goes in here: one that isn't listed opens without an account */}
+          <Stack.Protected guard={signedIn}>
+            <Stack.Screen name="index" />
+            <Stack.Screen name="folder/[name]" />
+            <Stack.Screen name="item/[id]" />
+            <Stack.Screen name="settings" />
+            <Stack.Screen name="diagnostics" />
+          </Stack.Protected>
+          <Stack.Protected guard={!signedIn}>
+            <Stack.Screen name="welcome" />
+          </Stack.Protected>
+        </Stack>
       </GestureHandlerRootView>
     </ThemeProvider>
   );

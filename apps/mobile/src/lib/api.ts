@@ -1,40 +1,19 @@
-import * as SecureStore from "expo-secure-store";
+import Constants from "expo-constants";
+
+import { dropToken, getAccount, type Person } from "./account";
 
 /**
- * Client for the Moonstash API (apps/web). The base URL and the APP_SECRET
- * bearer token are pasted once in Settings and stored in the device keychain
- * (expo-secure-store) — never in AsyncStorage, never in the repo.
+ * Client for the Moonstash API (apps/web). The server's address comes with the
+ * app; the token comes from signing in, and says whose library it is about.
  */
-const KEY_API_BASE = "linkvault.apiBase";
-const KEY_APP_SECRET = "linkvault.appSecret";
+const API_BASE = String(Constants.expoConfig?.extra?.api?.baseUrl ?? "").replace(/\/+$/, "");
 
-export type ApiConfig = { apiBase: string; appSecret: string };
+export type ApiConfig = { token: string };
 
-export async function getApiConfig(): Promise<ApiConfig | null> {
-  try {
-    const [apiBase, appSecret] = await Promise.all([
-      SecureStore.getItemAsync(KEY_API_BASE),
-      SecureStore.getItemAsync(KEY_APP_SECRET),
-    ]);
-    if (!apiBase || !appSecret) return null;
-    return { apiBase: apiBase.trim().replace(/\/+$/, ""), appSecret: appSecret.trim() };
-  } catch {
-    return null;
-  }
-}
-
-export async function saveApiConfig(config: ApiConfig): Promise<void> {
-  await Promise.all([
-    SecureStore.setItemAsync(KEY_API_BASE, config.apiBase.trim().replace(/\/+$/, "")),
-    SecureStore.setItemAsync(KEY_APP_SECRET, config.appSecret.trim()),
-  ]);
-}
-
-export async function clearApiConfig(): Promise<void> {
-  await Promise.all([
-    SecureStore.deleteItemAsync(KEY_API_BASE),
-    SecureStore.deleteItemAsync(KEY_APP_SECRET),
-  ]);
+/** null when this phone has to sign in again: until then everything stays on it. */
+export function getApiConfig(): ApiConfig | null {
+  const token = getAccount()?.token;
+  return token && API_BASE ? { token } : null;
 }
 
 const TIMEOUT = Symbol("timeout");
@@ -59,17 +38,17 @@ async function timedFetch(
 }
 
 async function apiFetch(
-  config: ApiConfig,
+  config: ApiConfig | null,
   path: string,
   init: RequestInit = {},
   timeoutMs = 10000
 ): Promise<{ res: Response | null; timedOut: boolean }> {
   const out = await timedFetch(
-    `${config.apiBase}${path}`,
+    `${API_BASE}${path}`,
     {
       ...init,
       headers: {
-        Authorization: `Bearer ${config.appSecret}`,
+        ...(config ? { Authorization: `Bearer ${config.token}` } : {}),
         "Content-Type": "application/json",
         ...(init.headers ?? {}),
       },
@@ -77,29 +56,37 @@ async function apiFetch(
     timeoutMs
   );
   if (out === TIMEOUT) return { res: null, timedOut: true };
+  if (config && out?.status === 401) dropToken(config.token);
   return { res: out, timedOut: false };
 }
 
 type Fail = { ok: false; error: string };
 
-export type HealthReport = {
-  ok: boolean;
-  auth: string;
-  supabase: string;
-};
-
-/** GET /api/health — also the Settings "test connection" probe. */
-export async function testConnection(config: ApiConfig): Promise<HealthReport | Fail> {
+/** POST /api/session — trade Google's ID token for one of our own. */
+export async function openSession(
+  idToken: string
+): Promise<{ ok: true; token: string; user: Person } | Fail> {
   try {
-    const { res, timedOut } = await apiFetch(config, "/api/health", { method: "GET" }, 8000);
-    if (timedOut) return { ok: false, error: "timed out" };
-    if (!res) return { ok: false, error: "network error" };
+    const { res, timedOut } = await apiFetch(
+      null,
+      "/api/session",
+      { method: "POST", body: JSON.stringify({ idToken }) },
+      20000
+    );
+    if (timedOut || !res) return { ok: false, error: timedOut ? "timed out" : "network error" };
     const body = await res.json().catch(() => null);
-    if (!res.ok || !body?.ok) return { ok: false, error: `HTTP ${res.status}` };
-    return { ok: true, auth: body.auth, supabase: body.supabase };
+    if (!res.ok || !body?.token || !body?.user?.id) {
+      return { ok: false, error: body?.error ?? `HTTP ${res.status}` };
+    }
+    return { ok: true, token: body.token, user: body.user };
   } catch {
     return { ok: false, error: "network error" };
   }
+}
+
+/** DELETE /api/session — the server forgets this phone. */
+export async function closeSession(config: ApiConfig): Promise<void> {
+  await apiFetch(config, "/api/session", { method: "DELETE" }, 5000).catch(() => null);
 }
 
 /** Row shape returned by GET/POST /api/captures (subset we consume). */

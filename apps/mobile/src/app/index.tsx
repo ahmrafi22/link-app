@@ -116,7 +116,7 @@ export default function InboxScreen() {
   const [composing, setComposing] = useState(false);
   const [menuItem, setMenuItem] = useState<VaultItem | null>(null);
   const [notice, setNotice] = useState<{ id: number; text: string } | null>(null);
-  const [syncOn, setSyncOn] = useState(false);
+  const [syncOn, setSyncOn] = useState(() => getApiConfig() !== null);
   // null until the user picks one — then the library's own default applies
   const [pickedMode, setPickedMode] = useState<FolderMode | null>(null);
   const { width: screenW } = useWindowDimensions();
@@ -171,14 +171,12 @@ export default function InboxScreen() {
     });
   }, []);
 
-  // Refresh config when returning from Settings; defer vault reload so it
+  // The server may have signed this phone out; defer vault reload so it
   // doesn't fight first-paint / in-flight background patches.
   useFocusEffect(
     useCallback(() => {
       let cancelled = false;
-      void getApiConfig().then((cfg) => {
-        if (!cancelled) setSyncOn(Boolean(cfg));
-      });
+      setSyncOn(getApiConfig() !== null);
       const task = InteractionManager.runAfterInteractions(() => {
         if (!cancelled) void reload();
       });
@@ -336,9 +334,15 @@ export default function InboxScreen() {
           </Pressable>
           <IconButton
             icon="settings-outline"
-            label={waiting ? "Settings, some saves are waiting to sync" : "Settings"}
+            label={
+              !syncOn
+                ? "Settings, sign in again"
+                : waiting
+                  ? "Settings, some saves are waiting to sync"
+                  : "Settings"
+            }
             color={c.text}
-            dot={waiting ? c.accent : undefined}
+            dot={!syncOn ? c.danger : waiting ? c.accent : undefined}
             onPress={() => router.push("/settings")}
           />
         </View>

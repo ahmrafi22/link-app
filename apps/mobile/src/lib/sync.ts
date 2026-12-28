@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
+import { own } from "./account";
 import {
   deleteCapture,
   getApiConfig,
@@ -14,7 +15,7 @@ import { joinTwins } from "./twins";
 
 /**
  * Local-first sync (Phase ②). AsyncStorage stays the working cache; the
- * server becomes the durable store once Settings has a config:
+ * server becomes the durable store once someone has signed in:
  *
  *  - uploads: local items with no `serverId` POST to /api/captures — the
  *    server dedupes on url_hash, so retries are always safe;
@@ -31,13 +32,13 @@ import { joinTwins } from "./twins";
  * phone has, and then nothing is merged, stored or drawn again.
  */
 
-const TOMBSTONE_KEY = "linkvault.tombstones.v1";
-const PENDING_DELETE_KEY = "linkvault.pendingdeletes.v1";
-const LAST_PULL_KEY = "linkvault.lastpull.v1";
+const TOMBSTONE_KEY = own("linkvault.tombstones.v1");
+const PENDING_DELETE_KEY = own("linkvault.pendingdeletes.v1");
+const LAST_PULL_KEY = own("linkvault.lastpull.v1");
 /** Tag of the newest feed page whose saves are all stored here. */
-const FEED_TAG_KEY = "linkvault.feedtag.v1";
+const FEED_TAG_KEY = own("linkvault.feedtag.v1");
 /** Set once this phone has been through every page of the feed. */
-const WHOLE_FEED_KEY = "linkvault.wholefeed.v1";
+const WHOLE_FEED_KEY = own("linkvault.wholefeed.v1");
 /** Uploads still worth finishing after the user has left the app. */
 const UPLOADS_AFTER_LEAVING = 5;
 /** Background wakes skip GET /captures unless this old (or forcePull). */
@@ -264,7 +265,7 @@ function unlessSame(current: VaultItem[], next: VaultItem[]): VaultItem[] {
 }
 
 export type SyncResult =
-  | { skipped: true; reason: "no-config" }
+  | { skipped: true; reason: "signed-out" }
   | {
       /** The list that went in, that very one, if nothing changed. */
       next: VaultItem[];
@@ -290,8 +291,8 @@ export async function syncVault(
   current: VaultItem[],
   opts: SyncOptions = {}
 ): Promise<SyncResult> {
-  const config = await getApiConfig();
-  if (!config) return { skipped: true, reason: "no-config" };
+  const config = getApiConfig();
+  if (!config) return { skipped: true, reason: "signed-out" };
 
   // 1) replay pending deletes first, so a pull can't resurrect them
   let deleted = 0;

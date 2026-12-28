@@ -1,6 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
 
+import { own } from "./account";
 import { patchFromResult } from "./enrich-patch";
 import { detectPlatform, linkKey } from "./link";
 import type { VaultItem } from "./store";
@@ -414,7 +415,7 @@ export async function clearExtractCache(): Promise<void> {
 
 /** Recent fetch attempts, for the on-device diagnostics screen. */
 export type FetchLogEntry = { at: number; url: string; status: string; ms: number };
-const LOG_KEY = "linkvault.extractlog.v1";
+const LOG_KEY = own("linkvault.extractlog.v1");
 
 /** Quiet background runs skip the diagnostics log to avoid AsyncStorage churn. */
 let logQuiet = false;

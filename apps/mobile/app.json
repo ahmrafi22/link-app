@@ -36,7 +36,6 @@
         }
       ],
       "./plugins/with-android-share-target",
-      "expo-secure-store",
       "@react-native-vector-icons/ionicons",
       [
         "expo-font",
@@ -55,6 +54,9 @@
     "extra": {
       "api": {
         "baseUrl": "https://web-two-lake-29.vercel.app"
+      },
+      "google": {
+        "webClientId": "292661883236-qflb1fttgjpdlt1oe5234q5d6tq29gcl.apps.googleusercontent.com"
       }
     }
   }

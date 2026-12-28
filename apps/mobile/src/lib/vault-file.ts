@@ -19,6 +19,7 @@ export type TextFiles = {
   write(name: string, text: string): void;
   /** Replaces the target if there is one. */
   move(from: string, to: string): Promise<void>;
+  remove(name: string): void;
 };
 
 export type ReadResult<T> = {
@@ -61,6 +62,13 @@ export async function writeVaultFile<T>(files: TextFiles, items: T[]): Promise<v
   files.write(SLOTS.next, JSON.stringify(items));
   if (files.exists(SLOTS.main)) await files.move(SLOTS.main, SLOTS.previous);
   await files.move(SLOTS.next, SLOTS.main);
+}
+
+/** Forget the saves, once they are somewhere else. The current ones go last: cut off, it starts over. */
+export function clearVaultFile(files: TextFiles): void {
+  for (const name of [SLOTS.previous, SLOTS.next, SLOTS.main]) {
+    if (files.exists(name)) files.remove(name);
+  }
 }
 
 type Keyed = { id: string; urlKey: string | null };

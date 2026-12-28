@@ -15,14 +15,17 @@ export type SheetAction = {
   destructive?: boolean;
 };
 
-/** Bottom sheet with a short list of things to do to one save. */
+/** Bottom sheet with a short list of things to do, mostly to one save. */
 export function ActionSheet({
   title,
+  note,
   actions,
   onClose,
 }: {
   /** null = closed. */
   title: string | null;
+  /** What doing it means, if that needs saying. */
+  note?: string;
   actions: SheetAction[];
   onClose: () => void;
 }) {
@@ -46,6 +49,7 @@ export function ActionSheet({
           <Text style={[styles.title, { color: c.dim }]} numberOfLines={1}>
             {title}
           </Text>
+          {note && <Text style={[styles.note, { color: c.text }]}>{note}</Text>}
           {actions.map((a) => {
             const color = a.destructive ? c.danger : c.text;
             return (
@@ -81,6 +85,7 @@ const styles = StyleSheet.create({
   },
   sheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 18, paddingHorizontal: 10 },
   title: { fontSize: 13, paddingHorizontal: 14, paddingBottom: 8 },
+  note: { fontSize: 16, lineHeight: 23, paddingHorizontal: 14, paddingBottom: 10 },
   row: {
     flexDirection: "row",
     alignItems: "center",

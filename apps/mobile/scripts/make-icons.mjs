@@ -1,4 +1,4 @@
-// Generates the Moonstash icon set from the two drawings in assets/icon.
+// Generates the Moonstash icon set from the drawings in assets/icon.
 // Usage: npm run icons  (requires the sharp devDependency)
 import { readFileSync } from "node:fs";
 
@@ -55,6 +55,7 @@ await png(adaptiveBackground, 1024).toFile(`${out}/android-icon-background.png`)
 await png(adaptiveOneColor, 1024).toFile(`${out}/android-icon-monochrome.png`);
 await png(splash, 512).toFile(`${out}/splash-icon.png`);
 await png(small, 192).toFile(`${out}/logo.png`);
+await sharp(readFileSync("assets/icon/google-g.svg"), { density: 192 }).resize(96, 96).png().toFile(`${out}/google.png`);
 await sharp(Buffer.from(ambientSvg("#6C63F0", 0.3, 0.2))).png().toFile(`${out}/ambient-light.png`);
 await sharp(Buffer.from(ambientSvg("#5B50E6", 0.34, 0.22))).png().toFile(`${out}/ambient-dark.png`);
 console.log("icons generated in", out);
