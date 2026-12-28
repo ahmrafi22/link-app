@@ -75,23 +75,20 @@ export function Moon({ id, phase = 1 }: { id: string; phase?: number }) {
   );
 }
 
-/**
- * Scattered by the golden angle: even, but with no pattern to see. Where words
- * usually are, they are faint, or one could pass for a full stop.
- */
-const STARS = Array.from({ length: 74 }, (_, i) => {
-  const x = +(((i * 0.61803398875) % 1) * 1440).toFixed(1);
-  const y = +(((i * 0.7548776662) % 1) ** 1.25 * 560).toFixed(1);
-  const size = 0.6 + ((i * 7) % 10) / 9;
-  const r = x > 60 && x < 1020 && y > 100 ? 0.7 : +size.toFixed(2);
-  return { x, y, r };
-});
+/** Scattered by the golden angle: even, but with no pattern to see. */
+const STARS = Array.from({ length: 74 }, (_, i) => ({
+  x: +(((i * 0.61803398875) % 1) * 1440).toFixed(1),
+  y: +(((i * 0.7548776662) % 1) ** 1.25 * 560).toFixed(1),
+  r: +(0.6 + ((i * 7) % 10) / 9).toFixed(2),
+}));
 
-export function Stars() {
+/** `words` is where the text is (left, right, top, bottom): a star there could pass for a full stop. */
+export function Stars({ words: [left, right, top, bottom] }: { words: [number, number, number, number] }) {
+  const clear = STARS.filter(({ x, y }) => x < left || x > right || y < top || y > bottom);
   return (
     <svg className="stars" viewBox="0 0 1440 600" preserveAspectRatio="xMidYMin slice" fill="#fff" aria-hidden="true">
-      {STARS.map(({ x, y, r }) => (
-        <circle key={x} cx={x} cy={y} r={r} opacity={+(0.16 + r / 2.4).toFixed(2)} />
+      {clear.map(({ x, y, r }) => (
+        <circle key={x} cx={x} cy={y} r={r} opacity={+(0.3 + r / 3.2).toFixed(2)} />
       ))}
     </svg>
   );

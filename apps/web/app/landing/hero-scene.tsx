@@ -78,7 +78,7 @@ export function HeroScene({ children }: { children: ReactNode }) {
   return (
     <header className="hero" ref={ref}>
       <div className="hero__layer" data-depth="0.5">
-        <Stars />
+        <Stars words={[60, 800, 110, 600]} />
       </div>
       <div className="hero__layer hero__moon" data-depth="0.42">
         <Moon id="hero-moon" />
