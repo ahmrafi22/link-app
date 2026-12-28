@@ -1,6 +1,6 @@
 # Supabase
 
-The database for Link Vault: Postgres + pgvector. Free tier (500 MB) is enough for years of personal use. No object storage — thumbnails stay as URLs.
+The database for Moonstash: Postgres + pgvector. Free tier (500 MB) is enough for years of personal use. No object storage — thumbnails stay as URLs.
 
 ## Applying the schema
 

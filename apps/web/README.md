@@ -1,4 +1,4 @@
-# Link Vault — API
+# Moonstash — API
 
 Next.js (App Router) on Vercel Hobby: capture API now, triage web UI in a later phase.
 

@@ -1,10 +1,10 @@
-# Link Vault — mobile app
+# Moonstash — mobile app
 
-Local-first capture inbox for [the Link Vault plan](../PLAN.md) (Phase 2, local-only stage). Share a link from **any** app — X, Instagram, YouTube, your browser — tap **Link Vault** in the share sheet, and it is stored on-device and listed here — **without ever leaving the app you were using**. No server, no accounts, no other services yet.
+Local-first capture inbox for [the plan](../PLAN.md) (Phase 2, local-only stage). Share a link from **any** app — X, Instagram, YouTube, your browser — tap **Moonstash** in the share sheet, and it is stored on-device and listed here — **without ever leaving the app you were using**. No server, no accounts, no other services yet.
 
 ## What it does
 
-- **Seamless share-sheet capture** — a native invisible trampoline activity (`ReceiverActivity`, injected by the local config plugin `plugins/with-android-share-target.js`) receives the share (`ACTION_SEND`, `text/*`), puts it in `files/linkvault/inbox/`, shows a "Saved to Link Vault" toast, and finishes in milliseconds. You stay in the app you were using. See [Background capture](#background-capture) for what happens next.
+- **Seamless share-sheet capture** — a native invisible trampoline activity (`ReceiverActivity`, injected by the local config plugin `plugins/with-android-share-target.js`) receives the share (`ACTION_SEND`, `text/*`), puts it in `files/linkvault/inbox/`, shows a "Saved to Moonstash" toast, and finishes in milliseconds. You stay in the app you were using. See [Background capture](#background-capture) for what happens next.
 - **On-device enrichment** — when the app is opened (or foregrounded), links are auto-enriched 3 at a time (`src/lib/extract.ts`): YouTube/TikTok oEmbed, Reddit `.json`, GitHub API, then generic OG/Twitter-card tags as fallback. The phone's residential IP reaches what a datacenter server cannot (plan: hybrid device-assisted model). Results cached 7 days (failed lookups 1 day), 7 s timeout per step, attempt budget for dead pages. X/Instagram/Facebook stay login-walled → "Link only" — no anti-bot evasion.
 - **Platform folders + infinite canvas** — the home screen is a folder grid, one folder per platform (plus All / Starred / Notes), each showing fanned thumbnails. Opening a folder defaults to an **infinite canvas**: items scattered like stamps on a pannable surface (deterministic pseudo-random placement + rotation), with a ✦/▦ toggle for the two-column grid view.
 - **Item detail screen** — tap a card to see everything captured: thumbnail, title, description, platform + enrichment-level chip (green "Platform data" / blue "Page metadata" / gray "Link only"), source/domain, per-platform facts (subreddit, score, stars, author), timestamps, and actions: open / re-fetch / share out / copy / delete / star.
@@ -38,9 +38,9 @@ Day-to-day development after that — live reload from your PC, no more builds:
 npm start                          # phone and PC on the same Wi-Fi (or: npx expo start --tunnel)
 ```
 
-Open **Link Vault** on the phone — it connects to Metro from your PC and hot-reloads JS changes. Native config changes (app.json/plugins) are the only thing that needs another `npm run build:dev`.
+Open **Moonstash** on the phone — it connects to Metro from your PC and hot-reloads JS changes. Native config changes (app.json/plugins) are the only thing that needs another `npm run build:dev`.
 
-Testing the share target: open any app with a link (X, YouTube, browser…), tap **Share**, pick **Link Vault** — a toast confirms the save and you stay in the sender app. Open Link Vault afterwards and the item is in the list; sharing the same link twice bumps the `×N` badge.
+Testing the share target: open any app with a link (X, YouTube, browser…), tap **Share**, pick **Moonstash** — a toast confirms the save and you stay in the sender app. Open Moonstash afterwards and the item is in the list; sharing the same link twice bumps the `×N` badge.
 
 `npm run build:apk` builds a standalone APK (no Metro connection) if you want to install it somewhere without the dev server.
 

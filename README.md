@@ -1,4 +1,4 @@
-# Link Vault
+# Moonstash
 
 Personal, single-user capture vault. Share a link from any app → saved silently, enriched on-device, synced to your own $0/month backend.
 
