@@ -8,8 +8,10 @@ import java.io.File
 import java.util.UUID
 import org.json.JSONObject
 
+private const val APP_NAME = __APP_NAME__
+
 /**
- * The invisible "Link Vault" entry in the share sheet. Puts the share on disk,
+ * The invisible entry with the app's name in the share sheet. Puts the share on disk,
  * says so, asks for its upload, and is gone: the app being shared from never
  * loses the screen.
  */
@@ -23,9 +25,9 @@ class ReceiverActivity : Activity() {
       null // extras another app packed badly
     }
     if (share == null) {
-      toast("Link Vault saves links and text")
+      toast(APP_NAME + " saves links and text")
     } else if (ShareInbox.add(this, share)) {
-      toast("Saved to Link Vault")
+      toast("Saved to " + APP_NAME)
       ShareJobs.upload(this)
     } else {
       toast("Couldn't save it. Is your phone's storage full?")

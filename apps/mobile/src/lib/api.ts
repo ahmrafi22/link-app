@@ -1,7 +1,7 @@
 import * as SecureStore from "expo-secure-store";
 
 /**
- * Client for the Link Vault API (apps/web). The base URL and the APP_SECRET
+ * Client for the Moonstash API (apps/web). The base URL and the APP_SECRET
  * bearer token are pasted once in Settings and stored in the device keychain
  * (expo-secure-store) — never in AsyncStorage, never in the repo.
  */

@@ -648,7 +648,7 @@ function EmptyState({ styles, onDemo }: { styles: HomeStyles; onDemo: () => void
     <View style={styles.empty}>
       <Text style={styles.emptyTitle}>Nothing on the shelves yet</Text>
       <Text style={styles.emptyBody}>
-        In any app, tap Share and pick <Text style={styles.emptyBold}>Link Vault</Text>. The link
+        In any app, tap Share and pick <Text style={styles.emptyBold}>Moonstash</Text>. The link
         lands here and you stay where you were. You can also add one with the plus button.
       </Text>
       <Pressable

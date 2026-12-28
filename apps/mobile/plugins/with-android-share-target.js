@@ -34,8 +34,8 @@ const PROCESS = ":share";
 /** A Kotlin string literal. */
 const literal = (text) => JSON.stringify(text).replace(/\$/g, "\\$");
 
-/** The Kotlin files with this app's package, server and secret filled in. */
-function kotlinSources({ pkg, apiUrl, appSecret }) {
+/** The Kotlin files with this app's name, package, server and secret filled in. */
+function kotlinSources({ pkg, appName, apiUrl, appSecret }) {
   return fs
     .readdirSync(SOURCES)
     .filter((name) => name.endsWith(".kt"))
@@ -44,6 +44,7 @@ function kotlinSources({ pkg, apiUrl, appSecret }) {
       text: fs
         .readFileSync(path.join(SOURCES, name), "utf8")
         .replaceAll("__PACKAGE__", () => pkg)
+        .replaceAll("__APP_NAME__", () => literal(appName))
         .replaceAll("__API_URL__", () => literal(apiUrl))
         .replaceAll("__APP_SECRET__", () => literal(appSecret)),
     }));
@@ -63,7 +64,7 @@ function editMainApplication(source) {
   return edited;
 }
 
-function editManifest(manifest, pkg) {
+function editManifest(manifest, pkg, appName) {
   const application = manifest.manifest.application?.[0];
   if (!application) throw new Error("with-android-share-target: no <application> in manifest");
 
@@ -77,7 +78,7 @@ function editManifest(manifest, pkg) {
   put("activity", {
     $: {
       "android:name": `${pkg}.ReceiverActivity`,
-      "android:label": "Link Vault",
+      "android:label": appName,
       "android:exported": "true",
       "android:process": PROCESS,
       "android:theme": "@android:style/Theme.NoDisplay",
@@ -129,7 +130,7 @@ function withShareTarget(config) {
       );
       fs.mkdirSync(dir, { recursive: true });
       const apiUrl = String(cfg.extra?.api?.baseUrl ?? "").replace(/\/+$/, "");
-      for (const { name, text } of kotlinSources({ pkg, apiUrl, appSecret })) {
+      for (const { name, text } of kotlinSources({ pkg, appName: cfg.name, apiUrl, appSecret })) {
         fs.writeFileSync(path.join(dir, name), text);
       }
       return cfg;
@@ -142,7 +143,7 @@ function withShareTarget(config) {
   });
 
   return withAndroidManifest(config, (cfg) => {
-    cfg.modResults = editManifest(cfg.modResults, cfg.android.package);
+    cfg.modResults = editManifest(cfg.modResults, cfg.android.package, cfg.name);
     return cfg;
   });
 }

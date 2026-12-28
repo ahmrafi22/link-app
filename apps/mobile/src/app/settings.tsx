@@ -259,7 +259,7 @@ export default function SettingsScreen() {
 
           <Text style={styles.footer}>
             Everything is saved on this phone first. Stars stay on this phone.{"\n"}
-            Link Vault {Constants.expoConfig?.version ?? ""}
+            Moonstash {Constants.expoConfig?.version ?? ""}
           </Text>
         </ScrollView>
       </KeyboardAvoidingView>

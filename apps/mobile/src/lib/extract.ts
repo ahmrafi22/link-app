@@ -7,7 +7,7 @@ import type { VaultItem } from "./store";
 
 /**
  * ============================================================================
- * CORE EXTRACTION — the heart of Link Vault. Working on-device since v0.3.1.
+ * CORE EXTRACTION — the heart of Moonstash. Working on-device since v0.3.1.
  * Read this block before touching anything here, and re-verify with the
  * Diagnostics self-test (hold "Library" title → Run self-test) before shipping.
  * ============================================================================
