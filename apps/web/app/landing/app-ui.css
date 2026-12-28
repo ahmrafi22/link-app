@@ -1,0 +1,594 @@
+/* The app's own look: apps/mobile/src/lib/theme.ts, in both themes. */
+:root {
+  --app-bg: #f3f1ec;
+  --app-surface: #ffffff;
+  --app-surface-alt: #eae7e0;
+  --app-text: #1a1a1e;
+  --app-dim: #62626c;
+  --app-accent: #5048dc;
+  --app-accent-soft: rgba(91, 84, 232, 0.12);
+  --app-fill: #5048dc;
+  --app-folder: #cfccdf;
+  --app-glass: rgba(250, 249, 255, 0.76);
+  --app-glass-soft: rgba(255, 255, 255, 0.55);
+  --app-glass-raised: #ffffff;
+  --app-edge: rgba(255, 255, 255, 0.95);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --app-bg: #0a0a0c;
+    --app-surface: #17171b;
+    --app-surface-alt: #232329;
+    --app-text: #f5f5f7;
+    --app-dim: #94949c;
+    --app-accent: #9a8dff;
+    --app-accent-soft: rgba(124, 108, 247, 0.2);
+    --app-fill: #6153e6;
+    --app-folder: #2c2a3b;
+    --app-glass: rgba(28, 27, 38, 0.68);
+    --app-glass-soft: rgba(255, 255, 255, 0.08);
+    --app-glass-raised: rgba(255, 255, 255, 0.16);
+    --app-edge: rgba(255, 255, 255, 0.2);
+  }
+}
+
+.cover {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: var(--app-folder);
+  user-select: none;
+}
+.source {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--app-dim);
+  white-space: nowrap;
+}
+.source svg {
+  flex: none;
+}
+
+/* a folder */
+.pocket {
+  position: relative;
+  height: 176px;
+  font-family: var(--font-app);
+  color: var(--app-text);
+}
+.pocket__tab {
+  position: absolute;
+  inset: 0 58% auto 0;
+  height: 34px;
+  border-radius: 16px 14px 0 0;
+  background: var(--app-folder);
+}
+.pocket__back {
+  position: absolute;
+  inset: 13px 0 0;
+  border-radius: 0 20px 20px;
+  background: var(--app-folder);
+}
+.pocket__photo {
+  position: absolute;
+  width: 54%;
+  height: 114px;
+  padding: 2.5px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.2);
+  transform: rotate(var(--lean));
+  transition: transform 0.45s cubic-bezier(0.2, 0.9, 0.25, 1.15);
+}
+.pocket__photo .cover {
+  border-radius: 9px;
+}
+@media (hover: hover) {
+  .pocket:hover .pocket__photo {
+    transform: translate(calc(var(--fan) * 7px), -11px) rotate(calc(var(--lean) * 1.35));
+  }
+}
+.pocket__pane {
+  position: absolute;
+  inset: 98px 0 0;
+  overflow: hidden;
+  border-radius: 20px;
+  background: var(--app-folder);
+  box-shadow: 0 -3px 12px rgba(20, 16, 60, 0.16);
+}
+.pocket__frost {
+  position: absolute;
+  inset: -24px;
+  width: calc(100% + 48px);
+  height: calc(100% + 48px);
+  object-fit: cover;
+  filter: blur(16px);
+}
+.pocket__glass {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  padding: 0 14px;
+  border: 1px solid var(--app-edge);
+  border-radius: inherit;
+  background: var(--app-glass);
+}
+.pocket__name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 17.5px;
+  font-weight: 600;
+  line-height: 23px;
+  letter-spacing: -0.3px;
+}
+.pocket__count {
+  font-family: var(--font-text);
+  font-size: 12.5px;
+  opacity: 0.78;
+}
+.pocket--fresh {
+  animation: pocket-catch 0.7s cubic-bezier(0.2, 0.9, 0.25, 1) 0.25s;
+}
+.pocket--fresh .pocket__photo:nth-last-child(2) {
+  animation: pocket-drop 0.7s cubic-bezier(0.2, 0.9, 0.25, 1.1) backwards;
+}
+@keyframes pocket-catch {
+  35% {
+    transform: scale(1.045);
+  }
+}
+@keyframes pocket-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-64px) rotate(9deg);
+  }
+}
+
+/* the search field */
+.field {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  height: 48px;
+  padding: 0 17px;
+  border: 1px solid var(--app-edge);
+  border-radius: 24px;
+  background: var(--app-glass-soft);
+  color: var(--app-dim);
+  font-size: 16px;
+  white-space: nowrap;
+}
+.field svg {
+  flex: none;
+}
+.field__text {
+  overflow: hidden;
+}
+.field--typing {
+  color: var(--app-text);
+}
+.field--typing .field__text::after {
+  content: "";
+  display: inline-block;
+  width: 2px;
+  height: 1.15em;
+  margin-left: 2px;
+  vertical-align: -0.2em;
+  background: var(--app-accent);
+  animation: caret 1s steps(2, jump-none) infinite;
+}
+@keyframes caret {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+/* the phone: everything on the screen is laid out at 390 x 844 and scaled as one */
+.phone {
+  --rim: calc(11px * var(--s));
+  position: relative;
+  width: calc(390px * var(--s) + 2 * var(--rim));
+  height: calc(844px * var(--s) + 2 * var(--rim));
+  padding: var(--rim);
+  border-radius: calc(62px * var(--s));
+  background: #0b0a12;
+  box-shadow:
+    inset 0 0 0 calc(2px * var(--s)) #57536b,
+    inset 0 0 0 calc(4px * var(--s)) #1b1926,
+    0 0 0 1px #2a2738,
+    -18px 34px 60px -12px rgba(12, 5, 60, 0.55),
+    -46px 90px 120px -30px rgba(12, 5, 60, 0.6);
+}
+.phone::before,
+.phone::after {
+  content: "";
+  position: absolute;
+  right: -3px;
+  width: 4px;
+  border-radius: 0 3px 3px 0;
+  background: linear-gradient(90deg, #6d6985, #2a2738);
+}
+.phone::before {
+  top: 21%;
+  height: 7%;
+}
+.phone::after {
+  top: 31%;
+  height: 13%;
+}
+.phone__glass {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: calc(51px * var(--s));
+  background: var(--app-bg);
+  isolation: isolate;
+}
+.phone__screen {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 390px;
+  height: 844px;
+  transform: scale(var(--s));
+  transform-origin: 0 0;
+  color: var(--app-text);
+  font: 15px/1.3 var(--font-text);
+}
+.phone__camera {
+  position: absolute;
+  z-index: 9;
+  top: 13px;
+  left: 50%;
+  width: 24px;
+  height: 24px;
+  margin-left: -12px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 34%, #3a4470 0 12%, #0b0a12 42%);
+}
+.phone__status {
+  position: absolute;
+  z-index: 8;
+  inset: 0 0 auto;
+  display: flex;
+  justify-content: space-between;
+  padding: 17px 30px 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.phone__status i {
+  width: 24px;
+  height: 12px;
+  margin-top: 2px;
+  border: 1.5px solid;
+  border-radius: 4px;
+  background: linear-gradient(currentColor, currentColor) 2px 2px / 14px 5px no-repeat;
+  opacity: 0.9;
+}
+
+/* the library screen */
+.library {
+  position: absolute;
+  inset: 0;
+  padding-top: 50px;
+  background:
+    radial-gradient(520px 420px at 100% 0, rgba(140, 126, 255, 0.36), transparent 70%),
+    radial-gradient(420px 520px at 0 62%, rgba(140, 126, 255, 0.24), transparent 70%), var(--app-bg);
+}
+.library__head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 20px 12px;
+  font: 800 36px/44px var(--font-app);
+  letter-spacing: -1.2px;
+}
+.library__head img {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+}
+.library__head svg {
+  margin-left: auto;
+}
+.library .field {
+  margin: 0 20px 16px;
+}
+.library__title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 0 20px 12px;
+  font: 600 22px/28px var(--font-app);
+  letter-spacing: -0.5px;
+}
+.library__title small {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font: 600 14px/20px var(--font-text);
+  letter-spacing: 0;
+  color: var(--app-accent);
+}
+.shelf {
+  display: flex;
+  height: 266px;
+  padding-left: 20px;
+}
+.shelf__item {
+  flex: none;
+  width: 152px;
+  margin-right: 12px;
+}
+.shelf__item .cover {
+  height: 196px;
+  border-radius: 18px;
+}
+.shelf__item b {
+  display: block;
+  margin: 9px 2px 4px;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 19px;
+}
+.shelf__item .source {
+  margin-left: 2px;
+}
+.shelf__item--new {
+  animation: shelf-in 0.75s cubic-bezier(0.2, 0.9, 0.25, 1);
+}
+@keyframes shelf-in {
+  from {
+    width: 0;
+    margin-right: 0;
+    opacity: 0;
+    transform: translateY(-26px) scale(0.86);
+  }
+}
+.modes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  height: 50px;
+  padding: 4px;
+  border: 1px solid var(--app-edge);
+  border-radius: 25px;
+  background: var(--app-glass-soft);
+}
+.library .modes {
+  margin: 22px 20px 18px;
+}
+.modes > * {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 0;
+  border-radius: 20px;
+  background: none;
+  font: 600 15px/1 var(--font-text);
+  color: var(--app-dim);
+}
+.modes > [aria-pressed="true"],
+.modes > .on {
+  background: var(--app-glass-raised);
+  box-shadow: 0 2px 8px rgba(20, 16, 60, 0.12);
+  color: var(--app-text);
+}
+.pockets {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px 12px;
+}
+.library .pockets {
+  margin: 0 20px;
+}
+.library__add {
+  position: absolute;
+  right: 20px;
+  bottom: 26px;
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  background: var(--app-fill);
+  color: #fff;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+}
+
+/* the post being shared, over the library */
+.post {
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 51px;
+  background: #15181c;
+  color: #fff;
+  opacity: 0;
+  transform: scale(0.9);
+  visibility: hidden;
+  transition:
+    transform 0.5s cubic-bezier(0.3, 0.9, 0.3, 1),
+    opacity 0.3s,
+    visibility 0s 0.5s;
+}
+.phone[data-step="1"] .post,
+.phone[data-step="2"] .post,
+.phone[data-step="3"] .post {
+  opacity: 1;
+  transform: none;
+  visibility: visible;
+  transition-delay: 0s;
+}
+.post__picture {
+  position: absolute;
+  inset: 0;
+}
+.post::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(rgba(10, 8, 20, 0.45), transparent 18% 58%, rgba(10, 8, 20, 0.82));
+}
+.post__text {
+  position: absolute;
+  z-index: 1;
+  left: 22px;
+  bottom: 196px;
+  width: 250px;
+  font-size: 16px;
+  line-height: 22px;
+}
+.post__text b {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 19px;
+  line-height: 25px;
+}
+.post__share {
+  position: absolute;
+  z-index: 1;
+  right: 18px;
+  bottom: 204px;
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.24);
+}
+.phone[data-step="1"] .post__share {
+  animation: tap 0.6s ease-in-out 1s;
+}
+@keyframes tap {
+  40% {
+    transform: scale(0.8);
+    background: rgba(255, 255, 255, 0.6);
+  }
+}
+.sheet {
+  position: absolute;
+  z-index: 2;
+  inset: auto 0 0;
+  padding: 14px 22px 64px;
+  border-radius: 32px 32px 0 0;
+  background: var(--app-surface);
+  color: var(--app-text);
+  transform: translateY(105%);
+  transition: transform 0.45s cubic-bezier(0.3, 0.9, 0.3, 1);
+}
+.phone[data-step="2"] .sheet {
+  transform: none;
+}
+.sheet::before {
+  content: "";
+  display: block;
+  width: 40px;
+  height: 5px;
+  margin: 0 auto 16px;
+  border-radius: 3px;
+  background: var(--app-dim);
+  opacity: 0.4;
+}
+.sheet > b {
+  display: block;
+  margin-bottom: 18px;
+  font-size: 18px;
+}
+.sheet__apps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  font-size: 12.5px;
+  text-align: center;
+}
+.sheet__apps i {
+  display: grid;
+  place-items: center;
+  width: 62px;
+  height: 62px;
+  margin: 0 auto 8px;
+  border-radius: 19px;
+  background: var(--app-surface-alt);
+}
+.sheet__apps img {
+  display: block;
+  width: 62px;
+  height: 62px;
+  margin: 0 auto 8px;
+  border-radius: 19px;
+}
+.sheet__us {
+  font-weight: 600;
+}
+.sheet__more {
+  display: grid;
+  margin-top: 20px;
+  border-radius: 20px;
+  background: var(--app-surface-alt);
+}
+.sheet__more span {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 58px;
+  padding: 0 18px;
+  font-size: 16px;
+}
+.sheet__more span + span {
+  box-shadow: 0 -1px rgba(128, 128, 140, 0.2);
+}
+.phone[data-step="2"] .sheet__us img {
+  animation: press 0.6s ease-in-out 1s;
+}
+@keyframes press {
+  45% {
+    transform: scale(0.84);
+    filter: brightness(1.2);
+  }
+}
+.toast {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 20px 9px 10px;
+  border-radius: 999px;
+  background: #f5f3ff;
+  color: #1a1a1e;
+  font-size: 15px;
+  font-weight: 500;
+  white-space: nowrap;
+  box-shadow: 0 10px 30px rgba(8, 4, 40, 0.35);
+}
+.toast img {
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+}
+.post .toast {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  bottom: 300px;
+  opacity: 0;
+  transform: translate(-50%, 16px);
+  transition:
+    transform 0.35s cubic-bezier(0.2, 0.9, 0.25, 1.1),
+    opacity 0.25s;
+}
+.phone[data-step="3"] .toast {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
