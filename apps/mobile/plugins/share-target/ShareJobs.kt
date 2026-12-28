@@ -61,6 +61,7 @@ class ShareJobs : JobService() {
 
   /** True if some are left that a later try could send. */
   private fun sendWaiting(): Boolean {
+    val token = accountToken(this) ?: return false
     val refused = HashSet<String>()
     while (true) {
       val share = synchronized(STATE) {
@@ -68,12 +69,12 @@ class ShareJobs : JobService() {
         if (next == null) sending = false
         next
       } ?: return false
-      when (send(share)) {
+      when (send(share, token)) {
         Reply.TAKEN -> {
           ShareInbox.markSent(filesDir)
           share.delete()
         }
-        // wrong secret, or something the server can't use: the app deals with it
+        // signed out, or something the server can't use: the app deals with it
         Reply.REFUSED -> refused.add(share.name)
         Reply.NONE -> return true
       }
@@ -82,7 +83,7 @@ class ShareJobs : JobService() {
 
   private enum class Reply { TAKEN, REFUSED, NONE }
 
-  private fun send(file: File): Reply {
+  private fun send(file: File, token: String): Reply {
     val body = try {
       request(JSONObject(file.readText())).toString().toByteArray(Charsets.UTF_8)
     } catch (e: Exception) {
@@ -95,7 +96,7 @@ class ShareJobs : JobService() {
     }
     return try {
       connection.requestMethod = "POST"
-      connection.setRequestProperty("Authorization", "Bearer " + APP_SECRET)
+      connection.setRequestProperty("Authorization", "Bearer " + token)
       connection.setRequestProperty("Content-Type", "application/json")
       connection.connectTimeout = 10_000
       connection.readTimeout = 20_000
@@ -151,7 +152,6 @@ class ShareJobs : JobService() {
     private const val CLOSE_AFTER_MS = 5 * 60_000L
 
     private const val API_URL = __API_URL__
-    private const val APP_SECRET = __APP_SECRET__
 
     /** The same link the app finds in a text (URL_REGEX in src/lib/store.ts). */
     private val LINK = Regex("https?://[^\\s<>\"')\\]]+", RegexOption.IGNORE_CASE)
@@ -161,9 +161,23 @@ class ShareJobs : JobService() {
     /** A run is under way that will still look for new shares. */
     private var sending = false
 
+    /**
+     * What the server knows this phone by, or null while nobody is signed in:
+     * then shares wait for the app. Written by the app (src/lib/account.ts).
+     */
+    private fun accountToken(context: Context): String? =
+      try {
+        val account = JSONObject(File(context.filesDir, "linkvault/account.json").readText())
+        if (account.isNull("token")) null else account.getString("token").ifBlank { null }
+      } catch (e: Exception) {
+        null
+      }
+
+    fun signedIn(context: Context) = accountToken(context) != null
+
     /** Send what is waiting, now if there is a connection. */
     fun upload(context: Context) {
-      if (API_URL.isBlank() || APP_SECRET.isBlank()) return
+      if (API_URL.isBlank() || !signedIn(context)) return
       synchronized(STATE) { if (sending) return }
       try {
         val jobs = context.getSystemService(JobScheduler::class.java) ?: return

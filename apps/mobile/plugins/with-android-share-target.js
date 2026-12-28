@@ -8,9 +8,9 @@
  *   ReceiverActivity  the invisible entry in the share sheet. Writes the share
  *                     to files/linkvault/inbox/, one file each, and finishes.
  *   ShareJobs         uploads it as an Android job, so it goes out at once or as
- *                     soon as there is a connection, with the app closed. Needs
- *                     APP_SECRET in the environment at prebuild (a CI secret);
- *                     without it, shares wait until the app opens.
+ *                     soon as there is a connection, with the app closed. Goes
+ *                     to the account signed in in the app; without one, shares
+ *                     wait until the app opens.
  *   ShareProcess      both of the above run in a small process of their own that
  *                     never loads React Native and ends itself seconds later.
  *   AwayWatch         closes the app itself once it has been out of sight for a
@@ -34,8 +34,8 @@ const PROCESS = ":share";
 /** A Kotlin string literal. */
 const literal = (text) => JSON.stringify(text).replace(/\$/g, "\\$");
 
-/** The Kotlin files with this app's name, package, server and secret filled in. */
-function kotlinSources({ pkg, appName, apiUrl, appSecret }) {
+/** The Kotlin files with this app's name, package and server filled in. */
+function kotlinSources({ pkg, appName, apiUrl }) {
   return fs
     .readdirSync(SOURCES)
     .filter((name) => name.endsWith(".kt"))
@@ -45,8 +45,7 @@ function kotlinSources({ pkg, appName, apiUrl, appSecret }) {
         .readFileSync(path.join(SOURCES, name), "utf8")
         .replaceAll("__PACKAGE__", () => pkg)
         .replaceAll("__APP_NAME__", () => literal(appName))
-        .replaceAll("__API_URL__", () => literal(apiUrl))
-        .replaceAll("__APP_SECRET__", () => literal(appSecret)),
+        .replaceAll("__API_URL__", () => literal(apiUrl)),
     }));
 }
 
@@ -116,13 +115,6 @@ function withShareTarget(config) {
     (cfg) => {
       const pkg = cfg.android?.package;
       if (!pkg) throw new Error("with-android-share-target: android.package is not set");
-      // trim: GitHub secrets often carry a trailing newline
-      const appSecret = String(process.env.APP_SECRET ?? "").trim();
-      if (!appSecret) {
-        console.log(
-          "with-android-share-target: no APP_SECRET env at prebuild — shares upload when the app opens"
-        );
-      }
       const dir = path.join(
         cfg.modRequest.projectRoot,
         ...["android", "app", "src", "main", "java"],
@@ -130,7 +122,7 @@ function withShareTarget(config) {
       );
       fs.mkdirSync(dir, { recursive: true });
       const apiUrl = String(cfg.extra?.api?.baseUrl ?? "").replace(/\/+$/, "");
-      for (const { name, text } of kotlinSources({ pkg, appName: cfg.name, apiUrl, appSecret })) {
+      for (const { name, text } of kotlinSources({ pkg, appName: cfg.name, apiUrl })) {
         fs.writeFileSync(path.join(dir, name), text);
       }
       return cfg;

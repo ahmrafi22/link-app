@@ -27,7 +27,7 @@ class ReceiverActivity : Activity() {
     if (share == null) {
       toast(APP_NAME + " saves links and text")
     } else if (ShareInbox.add(this, share)) {
-      toast("Saved to " + APP_NAME)
+      toast(if (ShareJobs.signedIn(this)) "Saved to " + APP_NAME else "Sign in to " + APP_NAME + " to see this save")
       ShareJobs.upload(this)
     } else {
       toast("Couldn't save it. Is your phone's storage full?")
