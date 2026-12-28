@@ -17,3 +17,10 @@ android/
 /plugins/
 .zcodeignore
 .zcode-write-probe
+
+# Firebase admin / service-account private keys — never in this public repo
+*firebase-adminsdk*.json
+*service-account*.json
+*.jks
+*.keystore
+*.p12
