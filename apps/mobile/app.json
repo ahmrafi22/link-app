@@ -14,7 +14,8 @@
     "android": {
       "package": "com.linkvault.app",
       "adaptiveIcon": {
-        "backgroundColor": "#312E81",
+        "backgroundColor": "#4A3BC4",
+        "backgroundImage": "./assets/images/android-icon-background.png",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
@@ -29,7 +30,7 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#312E81",
+          "backgroundColor": "#3D2FB0",
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 96
         }
