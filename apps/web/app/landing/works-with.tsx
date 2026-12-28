@@ -4,6 +4,7 @@ import { useState, type KeyboardEvent } from "react";
 
 import { Cover } from "./app-ui";
 import { Icon, type IconName } from "./icons";
+import { Logo } from "./logos";
 import { SAVES, type Save } from "./saves";
 
 type Source = { id: IconName; name: string; keeps: string[]; example: Save };
@@ -39,27 +40,25 @@ export function WorksWith() {
 
   return (
     <div className="works">
-      <div className="works__folder">
-        <div className="works__apps" role="tablist" aria-label="Places you can save from" onKeyDown={onKey}>
-          {SOURCES.map(({ id, name }, i) => (
-            <button
-              key={id}
-              id={`from-${id}`}
-              type="button"
-              role="tab"
-              aria-selected={i === picked}
-              aria-controls="from-details"
-              tabIndex={i === picked ? 0 : -1}
-              onClick={() => setPicked(i)}
-              onPointerEnter={(event) => event.pointerType === "mouse" && setPicked(i)}
-            >
-              <span>
-                <Icon name={id} size={34} />
-              </span>
-              {name}
-            </button>
-          ))}
-        </div>
+      <div className="works__apps" role="tablist" aria-label="Places you can save from" onKeyDown={onKey}>
+        {SOURCES.map(({ id, name }, i) => (
+          <button
+            key={id}
+            id={`from-${id}`}
+            type="button"
+            role="tab"
+            aria-selected={i === picked}
+            aria-controls="from-details"
+            tabIndex={i === picked ? 0 : -1}
+            onClick={() => setPicked(i)}
+            onPointerEnter={(event) => event.pointerType === "mouse" && setPicked(i)}
+          >
+            <span>
+              <Logo name={id} size={36} />
+            </span>
+            {name}
+          </button>
+        ))}
       </div>
 
       <div className="works__save" id="from-details" role="tabpanel" aria-labelledby={`from-${source.id}`}>
@@ -72,7 +71,7 @@ export function WorksWith() {
             <p className="works__note">{source.example.title}</p>
           )}
           <h3>
-            <Icon name={source.id} size={20} /> {source.id === "note" ? "What a note can be" : `What it keeps from ${source.id === "website" ? "a website" : source.name}`}
+            <Logo name={source.id} size={22} /> {source.id === "note" ? "What a note can be" : `What it keeps from ${source.id === "website" ? "a website" : source.name}`}
           </h3>
           <ul>
             {source.keeps.map((what) => (

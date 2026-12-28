@@ -10,7 +10,7 @@ Next.js (App Router) on Vercel Hobby: the landing page at `/`, and the API the p
 - **The app's screens** are redrawn in HTML from the app's own sizes and colors (`app-ui.tsx`, `app-ui.css`). When `apps/mobile/src/lib/theme.ts` or `pocket.tsx` changes, change them too.
 - **The saves shown** are made up (`saves.ts`), with pictures drawn for the page (`public/covers`).
 - **What it says each place gives** (`works-with.tsx`) has to match `lib/enrich.ts` and `lib/transcripts.ts`.
-- **Not ours:** the button is React Bits' Specular Button (MIT + Commons Clause, notice in `specular-link.tsx`), the marks are Ionicons (MIT).
+- **Not ours:** the button is React Bits' Specular Button (MIT + Commons Clause, notice in `specular-link.tsx`), the marks are Ionicons (MIT) and Reddit's is Simple Icons (CC0). `logos.tsx` gives the platforms their original colors; the logos themselves belong to their owners.
 - `app/opengraph-image.png` is a screenshot of the hero, for link previews.
 
 ## Endpoints

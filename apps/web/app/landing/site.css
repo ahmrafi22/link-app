@@ -6,6 +6,7 @@
   --dim: #5d5b69;
   --tile: #ffffff;
   --tile-soft: #eceaf4;
+  --tray: #dedbe9;
   --hairline: rgba(22, 20, 31, 0.08);
   --glint: rgba(91, 78, 232, 0.75);
   --night: #120c3d;
@@ -22,6 +23,7 @@
     --dim: #a2a1ad;
     --tile: #17171b;
     --tile-soft: #201f29;
+    --tray: #1d1b28;
     --hairline: rgba(255, 255, 255, 0.09);
     --glint: rgba(178, 167, 255, 0.85);
     --night: #0f0a2e;
