@@ -26,6 +26,21 @@ jobs:
       run:
         working-directory: apps/mobile
     steps:
+      # Google only lets people sign in with an APK signed with our own key, so
+      # there is no point in building one without it. Said now, not in 12 minutes.
+      - name: Check that the signing key is there
+        working-directory: .
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD; do
+            [ -n "${!name}" ] || { echo "::error::Repository secret ANDROID_$name is missing"; exit 1; }
+          done
+          printf %s "$KEYSTORE_BASE64" | base64 --decode --ignore-garbage > "$RUNNER_TEMP/moonstash.p12"
+          openssl pkcs12 -in "$RUNNER_TEMP/moonstash.p12" -passin env:KEYSTORE_PASSWORD -nokeys -out /dev/null \
+            || { echo "::error::ANDROID_KEYSTORE_PASSWORD doesn't open ANDROID_KEYSTORE_BASE64"; exit 1; }
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
@@ -77,25 +92,17 @@ jobs:
       - name: Build release APK
         run: cd android && ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
 
-      # The template signs with a debug key that every Expo project shares. Our own
-      # replaces it as soon as both secrets are there. Google only lets people sign
-      # in with an APK whose SHA-1, printed here, is in the Firebase project.
+      # The template signs with a debug key that every Expo project shares; our own
+      # replaces it. Its SHA-1, printed here, has to be in the Firebase project.
       - name: Sign with our own key
         env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           APK=android/app/build/outputs/apk/release/app-release.apk
           SIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
-            KEYSTORE="$RUNNER_TEMP/moonstash.p12"
-            trap 'rm -f "$KEYSTORE"' EXIT
-            printf %s "$KEYSTORE_BASE64" | base64 --decode --ignore-garbage > "$KEYSTORE"
-            "$SIGNER" sign --ks "$KEYSTORE" --ks-type PKCS12 --ks-key-alias moonstash \
-              --ks-pass env:KEYSTORE_PASSWORD "$APK"
-          else
-            echo "::warning::Signed with the shared debug key: ANDROID_KEYSTORE_BASE64 or ANDROID_KEYSTORE_PASSWORD is not set"
-          fi
+          "$SIGNER" sign --ks "$RUNNER_TEMP/moonstash.p12" --ks-type PKCS12 --ks-key-alias moonstash \
+            --ks-pass env:KEYSTORE_PASSWORD "$APK"
+          rm -f "$RUNNER_TEMP/moonstash.p12"
           "$SIGNER" verify --print-certs "$APK"
 
       - name: Emit Kotlin compile errors as annotations

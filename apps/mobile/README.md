@@ -55,9 +55,9 @@ No Expo account needed. To trigger a build without a push: Actions tab → "Buil
 
 ### Signing
 
-With the repository secrets `ANDROID_KEYSTORE_BASE64` (a PKCS12 keystore, alias `moonstash`) and `ANDROID_KEYSTORE_PASSWORD`, releases are signed with our own key. Without them they keep the debug key every Expo project shares, which anybody could sign a look-alike with. The step prints the SHA-1 it used; Google sign-in only works if that one is in the Firebase project.
+Releases are signed with our own key, from the repository secrets `ANDROID_KEYSTORE_BASE64` (a PKCS12 keystore, alias `moonstash`) and `ANDROID_KEYSTORE_PASSWORD`; without them the build stops. The step prints the SHA-1 it used, and Google sign-in only works if that one is in the Firebase project. The debug key every Expo project shares can't be used: Google accepts a key and package name in one project only, and another one has that pair.
 
-Android doesn't update an app to a different key: the first release with our own has to be installed after uninstalling the old one, which deletes what is on the phone. Sync first.
+Android doesn't update an app to a different key. Anything up to v0.9.0 has to be uninstalled before installing a later version.
 
 ## Project layout
 
