@@ -4,6 +4,8 @@ Next.js (App Router) on Vercel Hobby: the landing page at `/`, and the API the p
 
 ## Landing page
 
+Live at https://mooonstash.vercel.app (three o's). The app calls the API at https://web-two-lake-29.vercel.app, the same project under its first address, so that one has to stay.
+
 `app/page.tsx`, with its parts in `app/landing/`. No animation library: scroll and hover are CSS, and each demo runs only while it is on screen and never for people who asked for less motion.
 
 - **Download button and version** come from GitHub (`lib/release.ts`), checked once an hour, so a new release shows up without a deploy. If GitHub is down, the page keeps the last version it found.

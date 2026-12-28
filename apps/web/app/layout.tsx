@@ -12,7 +12,7 @@ const description =
   "Share a post, a video or a page from any app. Moonstash reads it, sums it up and files it, so you can find it when you need it. Free for Android.";
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://web-two-lake-29.vercel.app"),
+  metadataBase: new URL("https://mooonstash.vercel.app"),
   title,
   description,
   openGraph: { title, description, type: "website", url: "/", siteName: "Moonstash" },
